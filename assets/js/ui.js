@@ -23,17 +23,19 @@
 
   /* ----------------------------- modal ---------------------------------- */
   const stack = [];
+  let modalSeq = 0;
   function modal(opts) {
     const o = opts || {};
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     const size = o.size ? ' modal-' + o.size : '';
+    const titleId = 'modalTitle' + (++modalSeq);
     overlay.innerHTML = `
-      <div class="modal${size}" role="dialog" aria-modal="true">
+      <div class="modal${size}" role="dialog" aria-modal="true" ${o.title ? `aria-labelledby="${titleId}"` : 'aria-label="پنجره"'}>
         <div class="modal-head">
           ${o.icon ? `<span class="modal-icon">${icon(o.icon)}</span>` : ''}
           <div style="flex:1;min-width:0">
-            <h2>${U.esc(o.title || '')}</h2>
+            <h2 id="${titleId}">${U.esc(o.title || '')}</h2>
             ${o.subtitle ? `<div class="modal-sub">${U.esc(o.subtitle)}</div>` : ''}
           </div>
           <button class="modal-close" data-modal-close aria-label="بستن">${icon('x')}</button>

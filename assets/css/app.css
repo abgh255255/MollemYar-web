@@ -32,7 +32,7 @@
   --text: #0f172a;
   --text-2: #334155;
   --muted: #5b6a7d;
-  --faint: #94a3b8;
+  --faint: #626f82;
   --border: #e5eaf2;
   --border-2: #d8e0ec;
 
@@ -103,7 +103,7 @@ html[data-theme="dark"] {
   --text: #f1f5f9;
   --text-2: #cbd5e1;
   --muted: #94a3b8;
-  --faint: #64748b;
+  --faint: #8b9ab0;
   --border: #1e2a42;
   --border-2: #2a3954;
   --primary-soft: color-mix(in srgb, var(--primary) 18%, transparent);
@@ -490,7 +490,7 @@ input[type="date"], input[type="time"] { direction: ltr; text-align: right; }
 /* ---------------------------- chips / badges ---------------------------- */
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 99px; font-size: 10.5px; font-weight: 600; background: var(--surface-3); color: var(--muted); border: 1px solid var(--border); line-height: 1.7; }
 .chip svg { width: 12px; height: 12px; }
-.chip-primary { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+.chip-primary { background: var(--primary-soft); color: var(--primary-ink); border-color: transparent; }
 .chip-success { background: var(--success-soft); color: var(--success-ink); border-color: transparent; }
 .chip-warning { background: var(--warning-soft); color: var(--warning-ink); border-color: transparent; }
 .chip-danger { background: var(--danger-soft); color: var(--danger-ink); border-color: transparent; }
