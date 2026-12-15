@@ -19,7 +19,7 @@
   ];
 
   function listClasses() {
-    return App.db.all(`SELECT c.*, s.name AS school_name, s.color AS school_color, s.academic_year,
+    return App.db.all(`SELECT c.*, s.name AS school_name, s.color AS school_color, s.academic_year, s.term AS school_term,
       (SELECT COUNT(*) FROM students st WHERE st.class_id = c.id) AS student_count
       FROM classrooms c JOIN schools s ON s.id = c.school_id ORDER BY s.name, c.name`);
   }
@@ -93,9 +93,19 @@
 
   /* ----------------------------- shell ---------------------------------- */
   views.reports = function (root, r) {
-    const term = App.state.term;
     const type = r.params.get('type') || 'overview';
     const classes = listClasses();
+    const chooseClass = type === 'class' || type === 'attendance' || type === 'discipline' || type === 'card';
+    let classId = Number(r.params.get('class')) || (classes[0] && classes[0].id);
+    if (chooseClass && !classes.some((c) => c.id === classId)) classId = classes[0] && classes[0].id;
+    let term = App.state.term;
+    if (chooseClass && classes.length) {
+      const scoped = classes.find((c) => c.id === classId) || classes[0];
+      term = Number(scoped.school_term) === 2 ? 2 : 1;
+      App.state.schoolId = scoped.school_id;
+      App.state.term = term;
+      App.updateTermUI();
+    }
     App.setCrumbs([{ label: 'گزارش‌ها و کارنامه' }]);
     document.title = 'معلم‌یار · گزارش‌ها';
 
@@ -162,10 +172,6 @@
 
     const classSelect = (selected) => `<div class="field" style="max-width:330px"><label for="repClassSelect">کلاس</label>
       <select class="select" id="repClassSelect">${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(selected) ? 'selected' : ''}>${U.esc(c.name)} — ${U.esc(c.school_name)}</option>`).join('')}</select></div>`;
-
-    const chooseClass = type === 'class' || type === 'attendance' || type === 'discipline' || type === 'card';
-    let classId = Number(r.params.get('class')) || (classes[0] && classes[0].id);
-    if (chooseClass && !classes.some((c) => c.id === classId)) classId = classes[0].id;
 
     if (chooseClass) {
       filters.innerHTML = `<div class="panel panel-pad no-print" style="margin-bottom:16px;padding:14px 18px">

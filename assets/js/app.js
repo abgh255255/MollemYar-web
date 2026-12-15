@@ -37,6 +37,7 @@
   App.state = {
     route: null,
     term: 1,
+    schoolId: null,
     theme: 'light',
     palette: 'ocean',
     profile: { name: 'معلم', org: 'معلم‌یار', year: '' },
@@ -113,9 +114,21 @@
     }
   }
 
+  function schoolTerm(schoolId) {
+    try {
+      const row = App.db.one('SELECT term FROM schools WHERE id = ?', [schoolId]);
+      return Number(row && row.term) === 2 ? 2 : 1;
+    } catch (e) { return App.state.term === 2 ? 2 : 1; }
+  }
+
   function updateTermState(term, opts) {
     App.state.term = Number(term) === 2 ? 2 : 1;
     try { App.db.setSetting('active_term', String(App.state.term)); } catch (e) {}
+    if (opts && opts.schoolId) {
+      try { App.db.run('UPDATE schools SET term = ? WHERE id = ?', [App.state.term, opts.schoolId]); } catch (e) {}
+    } else if (opts && opts.allSchools) {
+      try { App.db.run('UPDATE schools SET term = ?', [App.state.term]); } catch (e) {}
+    }
     updateTermUI();
     if (!opts || opts.render !== false) App.rerender();
   }
@@ -182,6 +195,7 @@
   async function renderRoute() {
     const r = parseRoute();
     App.state.route = r;
+    App.state.schoolId = null;
     const view = document.getElementById('view');
     const token = ++App.state.renderToken;
     setActiveNav(routeKey(r));
@@ -534,7 +548,13 @@
     if (profileBtn) profileBtn.addEventListener('click', (e) => openProfileMenu(e.currentTarget));
     document.querySelector('[data-action="backup-now"]')?.addEventListener('click', backupNow);
     document.querySelectorAll('#termSwitch button[data-term]').forEach((b) => {
-      b.addEventListener('click', () => updateTermState(Number(b.getAttribute('data-term'))));
+      b.addEventListener('click', () => {
+        const t = Number(b.getAttribute('data-term'));
+        const route = App.state.route && App.state.route.seg[0];
+        if (App.state.schoolId) updateTermState(t, { schoolId: App.state.schoolId });
+        else if (route === 'schools') updateTermState(t, { allSchools: true });
+        else updateTermState(t);
+      });
     });
     window.addEventListener('resize', U.debounce(updateTermUI, 120));
     document.addEventListener('keydown', (e) => {
@@ -558,6 +578,7 @@
   App.updateChrome = updateChrome;
   App.updateTermUI = updateTermUI;
   App.updateTermState = updateTermState;
+  App.schoolTerm = schoolTerm;
   App.applyTheme = applyTheme;
   App.openSearch = openSearch;
   App.openProfileMenu = openProfileMenu;

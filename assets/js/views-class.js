@@ -21,7 +21,7 @@
 
   /* ----------------------------- queries -------------------------------- */
   function getClass(id) {
-    return App.db.one('SELECT c.*, s.name AS school_name, s.color AS school_color, s.level, s.academic_year FROM classrooms c JOIN schools s ON s.id = c.school_id WHERE c.id = ?', [id]);
+    return App.db.one('SELECT c.*, s.name AS school_name, s.color AS school_color, s.level AS school_level, s.academic_year, s.term AS school_term FROM classrooms c JOIN schools s ON s.id = c.school_id WHERE c.id = ?', [id]);
   }
   function listStudents(classId, term) {
     return App.db.all(`
@@ -100,7 +100,10 @@
       return;
     }
     const tab = r.params.get('tab') || 'students';
-    const term = App.state.term;
+    const term = Number(cls.school_term) === 2 ? 2 : 1;
+    App.state.schoolId = cls.school_id;
+    App.state.term = term;
+    App.updateTermUI();
     const students = listStudents(classId, term);
     const stats = classStats(classId, term);
     App.setCrumbs([{ label: 'مدرسه من', path: '/schools' }, { label: cls.school_name, path: '/schools' }, { label: cls.name }]);

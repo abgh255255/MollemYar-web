@@ -16,18 +16,18 @@
   App.constants = Object.assign(App.constants || {}, { LEVELS, GENDERS, SHIFTS, COLORS });
 
   /* --------------------------- data helpers ----------------------------- */
-  function schoolRows(term) {
+  function schoolRows() {
     return App.db.all(`
       SELECT s.*,
         (SELECT COUNT(*) FROM classrooms c WHERE c.school_id = s.id) AS class_count,
         (SELECT COUNT(*) FROM students st JOIN classrooms c ON c.id = st.class_id WHERE c.school_id = s.id) AS student_count,
         COALESCE((SELECT AVG(er.normalized) FROM exam_records er
           JOIN exams e ON e.id = er.exam_id JOIN classrooms c ON c.id = e.class_id
-          WHERE c.school_id = s.id AND er.is_absent = 0 AND e.term = ?), 0) AS exam_avg,
+          WHERE c.school_id = s.id AND er.is_absent = 0 AND e.term = s.term), 0) AS exam_avg,
         COALESCE((SELECT AVG(ar.normalized) FROM activity_records ar
           JOIN activities a ON a.id = ar.activity_id JOIN classrooms c ON c.id = a.class_id
-          WHERE c.school_id = s.id AND ar.is_absent = 0 AND a.term = ?), 0) AS activity_avg
-      FROM schools s ORDER BY s.created_at DESC`, [term, term]);
+          WHERE c.school_id = s.id AND ar.is_absent = 0 AND a.term = s.term), 0) AS activity_avg
+      FROM schools s ORDER BY s.created_at DESC`);
   }
 
   function classRows(schoolId, term) {
@@ -43,17 +43,22 @@
       WHERE c.school_id = ? ORDER BY c.created_at DESC`, [term, term, term, schoolId]);
   }
 
-  function globalStats(term) {
+  function globalStats() {
     const schools = App.db.one('SELECT COUNT(*) AS c FROM schools');
     const classes = App.db.one('SELECT COUNT(*) AS c FROM classrooms');
     const students = App.db.one('SELECT COUNT(*) AS c FROM students');
     const avg = App.db.one(`
       SELECT AVG(n) AS a FROM (
-        SELECT er.normalized AS n FROM exam_records er JOIN exams e ON e.id = er.exam_id WHERE er.is_absent = 0 AND e.term = ?
+        SELECT er.normalized AS n FROM exam_records er JOIN exams e ON e.id = er.exam_id
+          JOIN classrooms c ON c.id = e.class_id JOIN schools s ON s.id = c.school_id
+          WHERE er.is_absent = 0 AND e.term = s.term
         UNION ALL
-        SELECT ar.normalized AS n FROM activity_records ar JOIN activities a ON a.id = ar.activity_id WHERE ar.is_absent = 0 AND a.term = ?
-      )`, [term, term]);
-    const sessions = App.db.one('SELECT COUNT(*) AS c FROM attendance_sessions WHERE term = ?', [term]);
+        SELECT ar.normalized AS n FROM activity_records ar JOIN activities a ON a.id = ar.activity_id
+          JOIN classrooms c ON c.id = a.class_id JOIN schools s ON s.id = c.school_id
+          WHERE ar.is_absent = 0 AND a.term = s.term
+      )`);
+    const sessions = App.db.one(`SELECT COUNT(*) AS c FROM attendance_sessions ses
+      JOIN classrooms c ON c.id = ses.class_id JOIN schools s ON s.id = c.school_id WHERE ses.term = s.term`);
     return {
       schools: schools.c, classes: classes.c, students: students.c,
       avg: avg.a || 0, sessions: sessions.c,
@@ -80,18 +85,20 @@
         { name: 'gender', label: 'جنسیت', type: 'select', options: GENDERS },
         { name: 'shift', label: 'شیفت', type: 'select', options: SHIFTS },
         { name: 'academic_year', label: 'سال تحصیلی', placeholder: '۱۴۰۴-۱۴۰۵' },
+        { name: 'term', label: 'نوبت فعال مدرسه', type: 'select', options: [{ value: 1, label: 'نوبت اول' }, { value: 2, label: 'نوبت دوم' }], hint: 'نمرات و حضور و غیاب هر مدرسه بر اساس همین نوبت نمایش داده می‌شود.' },
         { name: 'phone', label: 'تلفن مدرسه', type: 'tel', placeholder: '۰۲۱-...' },
         { name: 'address', label: 'آدرس', placeholder: 'آدرس مدرسه' },
         { name: 'color', label: 'رنگ کارت مدرسه', type: 'color', colors: COLORS, span: 2 },
       ],
       onSubmit(v) {
-        const values = [v.name.trim(), v.level, v.gender, v.shift, v.address.trim(), v.phone.trim(), v.color, v.academic_year.trim()];
+        const term = Number(v.term) === 2 ? 2 : 1;
+        const values = [v.name.trim(), v.level, v.gender, v.shift, v.address.trim(), v.phone.trim(), v.color, v.academic_year.trim(), term];
         if (isNew) {
           App.db.insert('INSERT INTO schools(name, level, gender, shift, address, phone, color, academic_year, term, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-            [...values, App.state.term, Date.now()]);
+            [...values, Date.now()]);
           UI.toast('مدرسه ساخته شد.', 'success');
         } else {
-          App.db.run('UPDATE schools SET name=?, level=?, gender=?, shift=?, address=?, phone=?, color=?, academic_year=? WHERE id=?',
+          App.db.run('UPDATE schools SET name=?, level=?, gender=?, shift=?, address=?, phone=?, color=?, academic_year=?, term=? WHERE id=?',
             [...values, school.id]);
           UI.toast('اطلاعات مدرسه ذخیره شد.', 'success');
         }
@@ -247,9 +254,8 @@
 
   /* ----------------------------- render --------------------------------- */
   views.schools = function (root) {
-    const term = App.state.term;
-    const stats = globalStats(term);
-    const schools = schoolRows(term);
+    const stats = globalStats();
+    const schools = schoolRows();
     App.setCrumbs([{ label: 'مدرسه من' }]);
     document.title = 'معلم‌یار · مدرسه من';
 
@@ -280,7 +286,7 @@
       <div class="page-head" style="margin-bottom:16px">
         <div>
           <h1 class="page-title" style="font-size:20px">مدرسه‌های من</h1>
-          <div class="page-sub">مدیریت مدارس، کلاس‌ها و دانش‌آموزان — نوبت ${term === 2 ? 'دوم' : 'اول'}</div>
+          <div class="page-sub">مدیریت مدارس، کلاس‌ها و دانش‌آموزان — نوبت هر مدرسه به‌صورت مستقل</div>
         </div>
         <div class="page-actions">
           <div class="search-box" style="width:220px">
@@ -292,12 +298,12 @@
       </div>
 
       <div class="school-list" id="schoolList">
-        ${schools.length ? schools.map((s) => schoolCard(s, term)).join('') : emptySchools()}
+        ${schools.length ? schools.map((s) => schoolCard(s)).join('') : emptySchools()}
       </div>
     </div>`;
 
     App.hydrateIcons(root);
-    bindEvents(root, schools, term);
+    bindEvents(root, schools);
   };
 
   function emptySchools() {
@@ -311,7 +317,8 @@
     </div>`;
   }
 
-  function schoolCard(s, term) {
+  function schoolCard(s) {
+    const term = Number(s.term) === 2 ? 2 : 1;
     const classes = classRows(s.id, term);
     const totalAvg = s.exam_avg && s.activity_avg ? (Number(s.exam_avg) + Number(s.activity_avg)) / 2 : (Number(s.exam_avg) || Number(s.activity_avg) || 0);
     return `<section class="school-card" data-school-name="${U.attr(U.normalizeText(s.name + ' ' + s.level + ' ' + s.shift))}">
@@ -329,8 +336,8 @@
           </div>
         </div>
         <div class="school-term" data-school-term="${s.id}" title="نوبت آموزشی این مدرسه">
-          <button data-st="${s.id}" data-term="1" class="${App.state.term === 1 ? 'active' : ''}">نوبت اول</button>
-          <button data-st="${s.id}" data-term="2" class="${App.state.term === 2 ? 'active' : ''}">نوبت دوم</button>
+          <button data-st="${s.id}" data-term="1" class="${term === 1 ? 'active' : ''}">نوبت اول</button>
+          <button data-st="${s.id}" data-term="2" class="${term === 2 ? 'active' : ''}">نوبت دوم</button>
         </div>
         <div class="school-actions">
           <button class="icon-btn" data-school-edit="${s.id}" title="ویرایش مدرسه">${icon('edit')}</button>
@@ -367,7 +374,7 @@
     </div>`;
   }
 
-  function bindEvents(root, schools, term) {
+  function bindEvents(root, schools) {
     const add = () => App.actions.editSchool(null);
     ['addSchool', 'heroAddSchool', 'emptyAddSchool'].forEach((id) => {
       const el = root.querySelector('#' + id);
@@ -438,8 +445,7 @@
         e.stopPropagation();
         const schoolId = Number(btn.getAttribute('data-st'));
         const t = Number(btn.getAttribute('data-term'));
-        App.db.run('UPDATE schools SET term = ? WHERE id = ?', [t, schoolId]);
-        App.updateTermState(t);
+        App.updateTermState(t, { schoolId });
       });
     });
   }
