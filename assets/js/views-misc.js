@@ -121,6 +121,7 @@
         subject: v.subject || '',
         school_name: v.school_name || '',
         room_name: v.room_name || '',
+        color: v.color || '',
         note: v.note || '',
       },
       fields: [
@@ -134,8 +135,10 @@
         { name: 'subject', label: 'درس', placeholder: 'مثلاً ریاضی' },
         { name: 'school_name', label: 'مدرسه', placeholder: 'نام مدرسه' },
         { name: 'room_name', label: 'کلاس / اتاق', placeholder: 'مثلاً کلاس ۱۰۲' },
+        { name: 'color', label: 'رنگ زنگ', type: 'color' },
         { name: 'note', label: 'یادداشت', type: 'textarea', rows: 2, span: 2 },
       ],
+      extraFooter: isNew ? '' : `<button type="button" class="btn btn-danger" data-schedule-delete style="margin-inline-end:auto">${icon('trash')} حذف زنگ</button>`,
       saveText: isNew ? 'افزودن به برنامه' : 'ذخیره',
       onSubmit(data) {
         let className = data.class_name.trim();
@@ -147,19 +150,31 @@
           Number(data.day_of_week), U.num(data.period_number, 1) || 1, data.period_title.trim(),
           data.start_time.trim(), data.end_time.trim(),
           data.class_id ? Number(data.class_id) : null, className, data.subject.trim(),
-          data.school_name.trim(), data.room_name.trim(), data.note.trim(),
+          data.school_name.trim(), data.room_name.trim(), data.note.trim(), data.color || '',
         ];
         if (isNew) {
           App.db.insert(`INSERT INTO weekly_schedules(day_of_week, period_number, period_title, start_time, end_time,
-            class_id, class_name, subject, school_name, room_name, note, color) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-            [...payload, '']);
+            class_id, class_name, subject, school_name, room_name, note, color) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, payload);
           UI.toast('زنگ به برنامه اضافه شد.', 'success');
         } else {
           App.db.run(`UPDATE weekly_schedules SET day_of_week=?, period_number=?, period_title=?, start_time=?, end_time=?,
-            class_id=?, class_name=?, subject=?, school_name=?, room_name=?, note=? WHERE id=?`, [...payload, item.id]);
+            class_id=?, class_name=?, subject=?, school_name=?, room_name=?, note=?, color=? WHERE id=?`, [...payload, item.id]);
           UI.toast('برنامه به‌روزرسانی شد.', 'success');
         }
         setTimeout(App.rerender, 60);
+      },
+      onMount(bodyEl, close) {
+        const del = bodyEl.closest('.modal').querySelector('[data-schedule-delete]');
+        if (!del) return;
+        del.addEventListener('click', () => {
+          UI.confirm({ title: 'حذف زنگ برنامه', message: 'این زنگ از برنامهٔ هفتگی حذف شود؟', confirmText: 'حذف زنگ' }).then((ok) => {
+            if (!ok) return;
+            App.db.run('DELETE FROM weekly_schedules WHERE id = ?', [item.id]);
+            close();
+            UI.toast('زنگ از برنامه حذف شد.', 'success');
+            App.rerender();
+          });
+        });
       },
     });
   }

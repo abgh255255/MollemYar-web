@@ -186,7 +186,8 @@
     const token = ++App.state.renderToken;
     setActiveNav(routeKey(r));
     closePopoverSafe();
-    const handler = App.views[r.seg[0] || 'schools'] || App.views.schools;
+    const seg0 = r.seg[0] || 'schools';
+    const handler = App.views[seg0] || (seg0 === 'papers' ? App.views['exam-bank'] : App.views.schools);
     view.innerHTML = `<div class="page" style="padding:40px 0;text-align:center;color:var(--muted)">
       <div class="spinner"></div></div>`;
     try {

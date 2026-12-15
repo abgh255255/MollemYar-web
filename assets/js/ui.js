@@ -165,7 +165,7 @@
       icon: o.icon,
       size: o.size || (fields.length > 6 ? 'lg' : undefined),
       body,
-      footer: `<button class="btn" data-form-cancel>${U.esc(o.cancelText || 'انصراف')}</button>
+      footer: `${o.extraFooter || ''}<button class="btn" data-form-cancel>${U.esc(o.cancelText || 'انصراف')}</button>
                <button class="btn btn-primary" data-form-save>${icon('check')} ${U.esc(o.saveText || 'ذخیره')}</button>`,
       onMount(bodyEl, close) {
         const form = bodyEl.querySelector('form');

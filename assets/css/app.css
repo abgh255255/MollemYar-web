@@ -655,6 +655,7 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 
 /* score entry */
 .grade-entry { display: flex; flex-direction: column; gap: 7px; max-height: 56vh; overflow-y: auto; padding-inline-end: 4px; }
+.grade-item { display: flex; flex-direction: column; gap: 4px; }
 .grade-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 11px; background: var(--surface-2); border: 1px solid transparent; transition: .18s; }
 .grade-row:focus-within { border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: var(--surface); }
 .grade-row .g-name { flex: 1; font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -664,6 +665,12 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .grade-row .g-absent:hover { border-color: var(--danger); color: var(--danger); }
 .grade-row .g-absent.active { background: var(--danger); border-color: var(--danger); color: #fff; }
 .grade-row .g-absent svg { width: 15px; height: 15px; }
+.grade-row .g-note-btn { width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--faint); display: grid; place-items: center; transition: .18s; flex: none; }
+.grade-row .g-note-btn:hover { border-color: var(--primary); color: var(--primary-ink); }
+.grade-row .g-note-btn.has-note { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary-ink); }
+.grade-row .g-note-btn svg { width: 15px; height: 15px; }
+.grade-note { padding: 0 12px 2px; }
+.grade-note .input { font-size: 12px; padding: 7px 10px; }
 
 /* history */
 .timeline { position: relative; padding-inline-start: 18px; }

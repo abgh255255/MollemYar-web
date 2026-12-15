@@ -445,7 +445,8 @@
               </div>
             </div>
             <div class="row-end">
-              <button class="btn btn-sm btn-soft" data-session-open="${s.id}">${icon('edit')} ثبت/ویرایش</button>
+              <button class="icon-btn" data-session-edit="${s.id}" title="ویرایش مشخصات جلسه" style="width:32px;height:32px">${icon('calendar')}</button>
+              <button class="btn btn-sm btn-soft" data-session-open="${s.id}">${icon('edit')} ثبت/ویرایش حضور</button>
               <button class="icon-btn" data-session-del="${s.id}" title="حذف جلسه" style="width:32px;height:32px">${icon('trash')}</button>
             </div>
           </div>`;
@@ -461,6 +462,10 @@
     content.querySelector('#newSession')?.addEventListener('click', openNew);
     content.querySelector('#emptyNewSession')?.addEventListener('click', openNew);
     content.querySelectorAll('[data-session-open]').forEach((btn) => btn.addEventListener('click', () => openAttendanceSheet(Number(btn.getAttribute('data-session-open')), cls, term)));
+    content.querySelectorAll('[data-session-edit]').forEach((btn) => btn.addEventListener('click', () => {
+      const s = list.find((x) => Number(x.id) === Number(btn.getAttribute('data-session-edit')));
+      if (s) editSessionModal(cls, s);
+    }));
     content.querySelectorAll('[data-session-del]').forEach((btn) => btn.addEventListener('click', () => {
       const id = Number(btn.getAttribute('data-session-del'));
       UI.confirm({ title: 'حذف جلسه', message: 'این جلسه و وضعیت حضور تمام دانش‌آموزان آن حذف می‌شود.', confirmText: 'حذف جلسه' }).then((ok) => {
@@ -499,6 +504,27 @@
           App.rerender();
           openAttendanceSheet(sid, cls, term);
         }, 120);
+      },
+    });
+  }
+
+  function editSessionModal(cls, session) {
+    UI.formModal({
+      title: 'ویرایش مشخصات جلسه',
+      subtitle: cls.name,
+      icon: 'calendar',
+      values: { date: session.date, session_number: session.session_number, description: session.description || '' },
+      fields: [
+        { name: 'date', label: 'تاریخ جلسه', required: true, placeholder: '۱۴۰۴/۰۹/۱۸' },
+        { name: 'session_number', label: 'شمارهٔ جلسه', type: 'number', min: 1, required: true },
+        { name: 'description', label: 'توضیح (اختیاری)', span: 2 },
+      ],
+      saveText: 'ذخیرهٔ جلسه',
+      onSubmit(v) {
+        App.db.run('UPDATE attendance_sessions SET date=?, session_number=?, description=? WHERE id=?',
+          [v.date.trim(), Number(v.session_number) || 1, v.description.trim(), session.id]);
+        UI.toast('مشخصات جلسه ذخیره شد.', 'success');
+        setTimeout(App.rerender, 60);
       },
     });
   }
@@ -729,14 +755,20 @@
 
     const rows = students.map((st) => {
       const rec = existing[st.id];
-      return `<div class="grade-row" data-student="${st.id}">
-        ${UI.avatar(st.first_name + ' ' + st.last_name, st.photo, 'avatar-sm', U.colorFor(st.last_name))}
-        <span class="g-name">${U.esc(st.first_name + ' ' + st.last_name)}</span>
-        ${info.qualitative
-          ? `<select class="select g-input" style="width:130px" data-score>${App.QUAL_OPTIONS[type].map((op) => `<option value="${op.value}" ${rec && Number(rec.score) === op.value ? 'selected' : ''}>${U.esc(op.label)}</option>`).join('')}</select>`
-          : `<input class="input g-input" type="number" min="0" max="${info.max}" step="0.25" value="${rec && !rec.is_absent ? rec.score : ''}" placeholder="—" data-score inputmode="decimal">`}
-        <button class="g-absent ${rec && rec.is_absent ? 'active' : ''}" data-absent title="غایب">${icon('user-x')}</button>
-        <span class="text-xs faint" data-normalized style="width:52px;text-align:center">${rec && !rec.is_absent ? U.fmtScore(rec.normalized) : '—'}</span>
+      return `<div class="grade-item" data-student="${st.id}">
+        <div class="grade-row">
+          ${UI.avatar(st.first_name + ' ' + st.last_name, st.photo, 'avatar-sm', U.colorFor(st.last_name))}
+          <span class="g-name">${U.esc(st.first_name + ' ' + st.last_name)}</span>
+          ${info.qualitative
+            ? `<select class="select g-input" style="width:130px" data-score><option value="" ${!rec || rec.is_absent ? 'selected' : ''}>—</option>${App.QUAL_OPTIONS[type].map((op) => `<option value="${op.value}" ${rec && !rec.is_absent && Number(rec.score) === op.value ? 'selected' : ''}>${U.esc(op.label)}</option>`).join('')}</select>`
+            : `<input class="input g-input" type="number" min="0" max="${info.max}" step="0.25" value="${rec && !rec.is_absent ? rec.score : ''}" placeholder="—" data-score inputmode="decimal">`}
+          <button class="g-absent ${rec && rec.is_absent ? 'active' : ''}" data-absent title="غایب">${icon('user-x')}</button>
+          <span class="text-xs faint" data-normalized style="width:52px;text-align:center">${rec && !rec.is_absent ? U.fmtScore(rec.normalized) : '—'}</span>
+          <button class="g-note-btn ${rec && rec.note ? 'has-note' : ''}" data-note-toggle title="یادداشت نمره">${icon('notebook')}</button>
+        </div>
+        <div class="grade-note" ${rec && rec.note ? '' : 'hidden'}>
+          <input class="input" data-note placeholder="یادداشت برای این نمره (اختیاری)" value="${U.attr(rec ? rec.note : '')}">
+        </div>
       </div>`;
     }).join('');
 
@@ -764,20 +796,34 @@
           out.textContent = val > 0 ? U.fmtScore(U.normalizeScore(val, type)) : '—';
         }
         entry.querySelectorAll('[data-score]').forEach((input) => {
-          input.addEventListener('input', () => updateRow(input.closest('.grade-row')));
+          input.addEventListener('input', () => updateRow(input.closest('.grade-item')));
         });
         entry.querySelectorAll('[data-absent]').forEach((btn) => {
           btn.addEventListener('click', () => {
             btn.classList.toggle('active');
-            const row = btn.closest('.grade-row');
+            const row = btn.closest('.grade-item');
             const input = row.querySelector('[data-score]');
             input.disabled = btn.classList.contains('active');
             if (btn.classList.contains('active')) input.value = '';
             updateRow(row);
           });
         });
+        entry.querySelectorAll('[data-note-toggle]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const item = btn.closest('.grade-item');
+            const box = item.querySelector('.grade-note');
+            box.hidden = !box.hidden;
+            if (!box.hidden) box.querySelector('[data-note]').focus();
+          });
+        });
+        entry.querySelectorAll('[data-note]').forEach((input) => {
+          input.addEventListener('input', () => {
+            const btn = input.closest('.grade-item').querySelector('[data-note-toggle]');
+            if (btn) btn.classList.toggle('has-note', !!input.value.trim());
+          });
+        });
         body.querySelector('#fillMax').addEventListener('click', () => {
-          entry.querySelectorAll('.grade-row').forEach((row) => {
+          entry.querySelectorAll('.grade-item').forEach((row) => {
             const absent = row.querySelector('[data-absent]');
             if (absent.classList.contains('active')) return;
             const input = row.querySelector('[data-score]');
@@ -787,30 +833,36 @@
           });
         });
         body.querySelector('#clearScores').addEventListener('click', () => {
-          entry.querySelectorAll('.grade-row').forEach((row) => {
+          entry.querySelectorAll('.grade-item').forEach((row) => {
             const input = row.querySelector('[data-score]');
-            if (info.qualitative) input.value = App.QUAL_OPTIONS[type][2] ? App.QUAL_OPTIONS[type][2].value : App.QUAL_OPTIONS[type][0].value;
+            if (info.qualitative) input.value = '';
             else input.value = '';
             row.querySelector('[data-absent]').classList.remove('active');
             input.disabled = false;
+            row.querySelector('[data-note]').value = '';
             updateRow(row);
           });
         });
         body.querySelector('#saveGrades').addEventListener('click', () => {
+          let saved = 0;
           App.db.tx(() => {
             App.db.run(`DELETE FROM ${table} WHERE ${col} = ?`, [item.id]);
             students.forEach((st) => {
               const row = entry.querySelector(`[data-student="${st.id}"]`);
               const absent = row.querySelector('[data-absent]').classList.contains('active');
               const input = row.querySelector('[data-score]');
+              const note = row.querySelector('[data-note]').value.trim();
+              const blank = !String(input.value).trim();
+              if (!absent && blank) return;
               const raw = absent ? 0 : U.num(input.value, 0);
               const normalized = absent ? 0 : U.normalizeScore(raw, type);
               App.db.run(`INSERT INTO ${table}(${col}, student_id, score, normalized, is_absent, note) VALUES(?,?,?,?,?,?)`,
-                [item.id, st.id, raw, normalized, absent ? 1 : 0, '']);
+                [item.id, st.id, raw, normalized, absent ? 1 : 0, note]);
+              saved++;
             });
           });
           close();
-          UI.toast('نمرات ذخیره شد.', 'success');
+          UI.toast(saved ? 'نمرات ذخیره شد.' : 'نمره‌ای برای ذخیره وارد نشده بود.', saved ? 'success' : 'warning');
           App.rerender();
         });
       },

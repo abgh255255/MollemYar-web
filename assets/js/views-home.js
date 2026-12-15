@@ -186,6 +186,7 @@
         <div class="field"><label>نام خانوادگی <span class="req">*</span></label><input class="input" name="last_name" required value="${U.attr(student ? student.last_name : '')}"></div>
         <div class="field"><label>نام پدر</label><input class="input" name="father_name" value="${U.attr(student ? student.father_name : '')}"></div>
         <div class="field"><label>شمارهٔ تماس اولیا</label><input class="input" name="phone" type="tel" value="${U.attr(student ? student.phone : '')}" placeholder="۰۹۱۲..."></div>
+        <div class="field"><label>کد ملی</label><input class="input" name="national_id" inputmode="numeric" value="${U.attr(student ? student.national_id : '')}" placeholder="۱۰ رقم"></div>
         <div class="field span-2"><label>کلاس</label><select class="select" name="class_id">${classes.map((c) => `<option value="${c.id}" ${String(c.id) === String(student ? student.class_id : classId) ? 'selected' : ''}>${U.esc(c.name)} — ${U.esc(c.school_name)}</option>`).join('')}</select></div>
       </form>`,
       footer: `<button class="btn" data-cancel>انصراف</button>
@@ -210,14 +211,14 @@
           const firstName = f.querySelector('[name=first_name]').value.trim();
           const lastName = f.querySelector('[name=last_name]').value.trim();
           if (!firstName || !lastName) { UI.toast('نام و نام خانوادگی الزامی است.', 'warning'); return; }
-          const vals = [firstName, lastName, f.querySelector('[name=father_name]').value.trim(), f.querySelector('[name=phone]').value.trim(), photo, Number(f.querySelector('[name=class_id]').value)];
+          const vals = [firstName, lastName, f.querySelector('[name=father_name]').value.trim(), f.querySelector('[name=phone]').value.trim(), f.querySelector('[name=national_id]').value.trim(), photo, Number(f.querySelector('[name=class_id]').value)];
           if (isNew) {
-            App.db.insert('INSERT INTO students(class_id, first_name, last_name, father_name, phone, photo, created_at) VALUES(?,?,?,?,?,?,?)',
-              [vals[5], vals[0], vals[1], vals[2], vals[3], vals[4], Date.now()]);
+            App.db.insert('INSERT INTO students(class_id, first_name, last_name, father_name, phone, national_id, photo, created_at) VALUES(?,?,?,?,?,?,?,?)',
+              [vals[6], vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], Date.now()]);
             UI.toast('دانش‌آموز اضافه شد.', 'success');
           } else {
-            App.db.run('UPDATE students SET class_id=?, first_name=?, last_name=?, father_name=?, phone=?, photo=? WHERE id=?',
-              [vals[5], vals[0], vals[1], vals[2], vals[3], vals[4], student.id]);
+            App.db.run('UPDATE students SET class_id=?, first_name=?, last_name=?, father_name=?, phone=?, national_id=?, photo=? WHERE id=?',
+              [vals[6], vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], student.id]);
             UI.toast('اطلاعات دانش‌آموز ذخیره شد.', 'success');
           }
           close();

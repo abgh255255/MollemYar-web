@@ -129,11 +129,13 @@
     const body = root.querySelector('#reportBody');
     let csvRows = null;
     let printTitle = 'گزارش';
+    let printHtml = null;
 
     const show = (fn) => {
       const state = fn();
       csvRows = state.csv || null;
       printTitle = state.title || 'گزارش';
+      printHtml = state.printHtml || null;
       body.innerHTML = state.html;
       App.hydrateIcons(body);
       if (state.bind) state.bind(body);
@@ -188,6 +190,7 @@
     else show(() => overviewReport(term, classes));
 
     root.querySelector('#repPrint').addEventListener('click', () => {
+      if (printHtml) { UI.printHTML(printHtml); return; }
       const paper = body.querySelector('.report-paper');
       if (!paper) { UI.toast('گزارشی برای چاپ وجود ندارد.', 'warning'); return; }
       UI.printHTML(paper.outerHTML);
@@ -300,9 +303,50 @@
       </div>
     </div>`;
 
+    const printHtml = `<div class="report-paper">
+      ${paperHead('گزارش نمای کلی', [['نوبت', term === 2 ? 'دوم' : 'اول'], ['سال تحصیلی', App.state.profile.year || '—']])}
+      <div style="padding:14px 20px 0">
+        <table>
+          <thead><tr><th>شاخص</th><th>مقدار</th></tr></thead>
+          <tbody>
+            <tr><td>میانگین کل نمرات (از ۲۰)</td><td><b>${U.fmtScore(o.avg)}</b></td></tr>
+            <tr><td>نرخ حضور در جلسات</td><td><b>${U.fmt(Math.round(o.attendanceRate), 0)}٪</b></td></tr>
+            <tr><td>دانش‌آموزان / کلاس‌ها</td><td><b>${U.toFa(o.students)} نفر در ${U.toFa(o.classes)} کلاس</b></td></tr>
+            <tr><td>آزمون‌های ثبت‌شده در نوبت</td><td><b>${U.toFa(o.exams)}</b></td></tr>
+            <tr><td>امتیاز انضباطی خالص</td><td><b>${Number(o.disc) > 0 ? '+' : ''}${U.toFa(o.disc)}</b></td></tr>
+          </tbody>
+        </table>
+        <h3 style="font-size:12px;margin:14px 0 6px">میانگین کلاس‌ها</h3>
+        <table>
+          <thead><tr><th>کلاس</th><th>میانگین (از ۲۰)</th></tr></thead>
+          <tbody>${classBars.length ? classBars.map((b) => `<tr><td style="text-align:start">${U.esc(b.label)}</td><td><b>${U.esc(b.display)}</b></td></tr>`).join('') : '<tr><td colspan="2">داده‌ای موجود نیست.</td></tr>'}</tbody>
+        </table>
+        <h3 style="font-size:12px;margin:14px 0 6px">توزیع نمرات</h3>
+        <table>
+          <thead><tr><th>بازه</th><th>تعداد</th></tr></thead>
+          <tbody>
+            <tr><td>۱۷ تا ۲۰</td><td>${U.toFa(b4)}</td></tr>
+            <tr><td>۱۴ تا ۱۷</td><td>${U.toFa(b3)}</td></tr>
+            <tr><td>۱۰ تا ۱۴</td><td>${U.toFa(b2)}</td></tr>
+            <tr><td>زیر ۱۰</td><td>${U.toFa(b1)}</td></tr>
+          </tbody>
+        </table>
+        <h3 style="font-size:12px;margin:14px 0 6px">دانش‌آموزان برتر</h3>
+        <table>
+          <thead><tr><th style="width:36px">رتبه</th><th>نام</th><th>کلاس</th><th>میانگین (از ۲۰)</th></tr></thead>
+          <tbody>${top.length ? top.map((s, i) => {
+            const avg = ((Number(s.exam_avg) || 0) + (Number(s.activity_avg) || 0)) / 2;
+            return `<tr><td>${U.toFa(i + 1)}</td><td style="text-align:start">${U.esc(s.first_name + ' ' + s.last_name)}</td><td>${U.esc(s.class_name)}</td><td><b>${U.fmtScore(avg)}</b></td></tr>`;
+          }).join('') : '<tr><td colspan="4">نمره‌ای ثبت نشده است.</td></tr>'}</tbody>
+        </table>
+      </div>
+      ${paperFoot('گزارش نمای کلی — معلم‌یار')}
+    </div>`;
+
     return {
       title: 'نمای کلی',
       html,
+      printHtml,
       csv: [
         ['شاخص', 'مقدار'],
         ['میانگین کل', U.round(o.avg, 2)],
@@ -648,9 +692,31 @@
       </div>
     </div>`;
 
+    const printHtml = `<div class="report-paper">
+      ${paperHead('گزارش مقایسهٔ کلاس‌ها', [['نوبت', term === 2 ? 'دوم' : 'اول'], ['تعداد کلاس', U.toFa(classes.length) + ' کلاس']])}
+      <div style="padding:14px 0 6px">
+        <table>
+          <thead><tr><th>کلاس</th><th>مدرسه</th><th>دانش‌آموز</th><th>آزمون</th><th>فعالیت</th><th>میانگین کل</th><th>قبولی</th><th>حضور</th><th>آزمون‌ها</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr>
+            <td style="text-align:start"><b>${U.esc(r.cls.name)}</b></td>
+            <td>${U.esc(r.cls.school_name)}</td>
+            <td>${U.toFa(r.m.students)}</td>
+            <td>${r.m.exam ? U.fmtScore(r.m.exam) : '—'}</td>
+            <td>${r.m.activity ? U.fmtScore(r.m.activity) : '—'}</td>
+            <td><b>${r.m.total ? U.fmtScore(r.m.total) : '—'}</b></td>
+            <td>${U.fmt(r.m.passRate, 0)}٪</td>
+            <td>${U.fmt(r.m.attTotal ? (r.m.present / r.m.attTotal) * 100 : 0, 0)}٪</td>
+            <td>${U.toFa(r.m.examCount)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>
+      ${paperFoot('گزارش مقایسهٔ کلاس‌ها — معلم‌یار')}
+    </div>`;
+
     return {
       title: 'مقایسهٔ کلاس‌ها',
       html,
+      printHtml,
       csv: [
         ['کلاس', 'مدرسه', 'دانش‌آموز', 'میانگین آزمون', 'میانگین فعالیت', 'میانگین کل', 'نرخ قبولی', 'نرخ حضور'],
         ...rows.map((r) => [r.cls.name, r.cls.school_name, r.m.students, U.round(r.m.exam, 2), U.round(r.m.activity, 2), U.round(r.m.total, 2), U.round(r.m.passRate, 1), U.round(r.m.attTotal ? (r.m.present / r.m.attTotal) * 100 : 0, 1)]),

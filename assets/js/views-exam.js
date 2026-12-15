@@ -35,7 +35,7 @@
 
   /* ----------------------------- render --------------------------------- */
   views['exam-bank'] = function (root, r) {
-    const tab = r.params.get('tab') === 'papers' ? 'papers' : 'bank';
+    const tab = (r.params.get('tab') === 'papers' || r.seg[0] === 'papers') ? 'papers' : 'bank';
     const allBooks = books();
     let bookId = Number(r.params.get('book')) || (allBooks[0] && allBooks[0].id) || 0;
     if (!allBooks.some((b) => b.id === bookId)) bookId = allBooks[0] ? allBooks[0].id : 0;
@@ -117,6 +117,7 @@
             <button class="chip ${!selectedLesson ? 'chip-primary' : ''}" data-lesson="0" style="cursor:pointer">همهٔ فصل‌ها</button>
             ${bookLessons.map((l) => `<button class="chip ${selectedLesson === l.id ? 'chip-primary' : ''}" data-lesson="${l.id}" style="cursor:pointer">${U.esc(l.title)}</button>`).join('')}
             <button class="chip" id="addLesson" style="cursor:pointer">${icon('plus')} فصل جدید</button>
+            ${bookLessons.length ? `<button class="chip" id="manageLessons" style="cursor:pointer">${icon('settings')} مدیریت فصل‌ها</button>` : ''}
           </div>
           ${book.description ? `<div class="text-xs muted mb-2">${U.esc(book.description)}</div>` : ''}
           <div id="questionList"></div>
@@ -145,6 +146,7 @@
     }));
     body.querySelector('#addBookInline').addEventListener('click', () => bookForm(null));
     body.querySelector('#addLesson').addEventListener('click', () => lessonForm(book.id, null));
+    body.querySelector('#manageLessons')?.addEventListener('click', () => manageLessons(book.id));
     body.querySelector('#addQuestion').addEventListener('click', () => {
       if (!bookLessons.length) { UI.toast('ابتدا یک فصل برای این بانک بسازید.', 'warning'); lessonForm(book.id, null); return; }
       openQuestionForm(book.id, selectedLesson || bookLessons[0].id, null);
@@ -240,6 +242,50 @@
       App.db.run('DELETE FROM question_books WHERE id = ?', [book.id]);
       UI.toast('بانک حذف شد.', 'success');
       App.go('/exam-bank?tab=bank');
+    });
+  }
+
+  function manageLessons(bookId) {
+    const list = lessons(bookId);
+    UI.modal({
+      title: 'مدیریت فصل‌ها',
+      subtitle: `${U.toFa(list.length)} فصل`,
+      icon: 'layers',
+      body: `<div class="list" style="border:1px solid var(--border);border-radius:14px;overflow:hidden">
+        ${list.map((l) => `<div class="list-row">
+          <span class="row-icon info">${icon('layers')}</span>
+          <span class="row-main"><span class="row-title">${U.esc(l.title)}</span><span class="row-sub"><span>ترتیب ${U.toFa(l.order_index)}</span></span></span>
+          <span class="row-end"><button class="icon-btn" data-lesson-edit="${l.id}" title="ویرایش" style="width:30px;height:30px">${icon('edit')}</button><button class="icon-btn" data-lesson-del="${l.id}" title="حذف" style="width:30px;height:30px">${icon('trash')}</button></span>
+        </div>`).join('')}
+      </div>
+      <div class="hint mt-2">${icon('info')} با حذف یک فصل، سؤال‌های همان فصل هم حذف می‌شوند.</div>`,
+      footer: `<button class="btn btn-primary" data-add-lesson>${icon('plus')} افزودن فصل</button><button class="btn" data-modal-close>بستن</button>`,
+      onMount(body, close) {
+        body.querySelector('[data-add-lesson]').addEventListener('click', () => { close(); lessonForm(bookId, null); });
+        body.querySelectorAll('[data-lesson-edit]').forEach((btn) => btn.addEventListener('click', () => {
+          const l = list.find((x) => x.id === Number(btn.getAttribute('data-lesson-edit')));
+          if (l) { close(); lessonForm(bookId, l); }
+        }));
+        body.querySelectorAll('[data-lesson-del]').forEach((btn) => btn.addEventListener('click', () => {
+          const l = list.find((x) => x.id === Number(btn.getAttribute('data-lesson-del')));
+          if (!l) return;
+          const count = Number((App.db.one('SELECT COUNT(*) AS n FROM questions WHERE lesson_id = ?', [l.id]) || {}).n) || 0;
+          UI.confirm({
+            title: 'حذف فصل',
+            message: count ? `فصل «${l.title}» و ${count} سؤال آن حذف شود؟` : `فصل «${l.title}» حذف شود؟`,
+            confirmText: 'حذف فصل',
+          }).then((ok) => {
+            if (!ok) return;
+            App.db.tx(() => {
+              App.db.run('DELETE FROM questions WHERE lesson_id = ?', [l.id]);
+              App.db.run('DELETE FROM question_lessons WHERE id = ?', [l.id]);
+            });
+            close();
+            UI.toast('فصل حذف شد.', 'success');
+            App.rerender();
+          });
+        }));
+      },
     });
   }
 
@@ -436,7 +482,7 @@
     }));
     body.querySelectorAll('[data-paper-print]').forEach((btn) => btn.addEventListener('click', () => {
       const p = papers.find((x) => x.id === Number(btn.getAttribute('data-paper-print')));
-      if (p) printPaper(p, false);
+      if (p) printPaper(p, !!p.show_answers);
     }));
     body.querySelectorAll('[data-paper-menu]').forEach((btn) => btn.addEventListener('click', (e) => {
       const p = papers.find((x) => x.id === Number(btn.getAttribute('data-paper-menu')));
