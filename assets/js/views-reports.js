@@ -12,6 +12,8 @@
   const REPORTS = [
     { key: 'overview', label: 'نمای کلی', desc: 'شاخص‌ها، توزیع نمرات و روند آزمون‌ها', icon: 'pie-chart', tone: 'info' },
     { key: 'class', label: 'کارنامهٔ کلاس', desc: 'رتبه‌بندی و میانگین همهٔ دانش‌آموزان', icon: 'file-text', tone: 'violet' },
+    { key: 'categories', label: 'عملکرد دسته‌ها', desc: 'میانگین آزمون‌ها به تفکیک نوع و دسته', icon: 'layers', tone: 'info' },
+    { key: 'groups', label: 'عملکرد گروه‌ها', desc: 'رتبه‌بندی گروه‌های کلاسی و اعضا', icon: 'users', tone: 'success' },
     { key: 'card', label: 'کارنامهٔ دانش‌آموز', desc: 'کارنامهٔ قابل چاپ با ریز نمرات', icon: 'user', tone: 'success' },
     { key: 'attendance', label: 'حضور و غیاب', desc: 'گزارش جلسات و درصد حضور', icon: 'clipboard-check', tone: 'warning' },
     { key: 'discipline', label: 'انضباط', desc: 'تشویق‌ها، تذکرها و امتیاز خالص', icon: 'shield', tone: 'danger' },
@@ -95,7 +97,7 @@
   views.reports = function (root, r) {
     const type = r.params.get('type') || 'overview';
     const classes = listClasses();
-    const chooseClass = type === 'class' || type === 'attendance' || type === 'discipline' || type === 'card';
+    const chooseClass = type === 'class' || type === 'attendance' || type === 'discipline' || type === 'card' || type === 'categories' || type === 'groups';
     let classId = Number(r.params.get('class')) || (classes[0] && classes[0].id);
     if (chooseClass && !classes.some((c) => c.id === classId)) classId = classes[0] && classes[0].id;
     let term = App.state.term;
@@ -116,6 +118,7 @@
         title: 'گزارش‌ها و کارنامه‌ها',
         subtitle: `تحلیل عملکرد کلاس‌ها، دانش‌آموزان و حضور و غیاب — نوبت ${term === 2 ? 'دوم' : 'اول'}`,
         actions: `<button class="btn btn-sm" id="repCsv">${icon('download')} خروجی CSV</button>
+          <button class="btn btn-sm" id="repExcel">${icon('grid')} خروجی Excel</button>
           <button class="btn btn-sm" id="repPrint">${icon('printer')} چاپ گزارش</button>
           <a class="btn btn-sm btn-soft" href="#/students">${icon('users')} دفتر دانش‌آموزان</a>`,
       })}
@@ -159,6 +162,14 @@
       UI.toast('فایل CSV آماده شد.', 'success');
     }
 
+    function downloadExcel() {
+      if (!csvRows || !csvRows.length) { UI.toast('داده‌ای برای خروجی وجود ندارد.', 'warning'); return; }
+      const d = U.todayJalali().replace(/\//g, '-');
+      U.downloadXlsx([{ name: printTitle.slice(0, 30) || 'گزارش', rows: csvRows, widths: csvRows[0].map(() => 16) }],
+        `${printTitle.replace(/[\\/:*?"<>|]/g, '-')}-${d}.xlsx`);
+      UI.toast('فایل اکسل آماده شد.', 'success');
+    }
+
     if (!classes.length) {
       filters.innerHTML = '';
       body.innerHTML = `<div class="panel panel-pad">${UI.emptyState({
@@ -189,6 +200,8 @@
     }
 
     if (type === 'class') show(() => classReport(classId, term, classes));
+    else if (type === 'categories') show(() => categoryReport(classId, term, classes));
+    else if (type === 'groups') show(() => groupReport(classId, term, classes));
     else if (type === 'card') show(() => studentCard(classId, term, classes, r, filters));
     else if (type === 'attendance') show(() => attendanceReport(classId, term, classes));
     else if (type === 'discipline') show(() => disciplineReport(classId, term, classes));
@@ -202,6 +215,7 @@
       UI.printHTML(paper.outerHTML);
     });
     root.querySelector('#repCsv')?.addEventListener('click', downloadCSV);
+    root.querySelector('#repExcel')?.addEventListener('click', downloadExcel);
   };
 
   /* ---------------------------- paper helpers --------------------------- */
@@ -730,6 +744,162 @@
       bind(body) {
         body.querySelectorAll('[data-go-class]').forEach((btn) => btn.addEventListener('click', () => App.go('/class/' + btn.getAttribute('data-go-class'))));
       },
+    };
+  }
+  function categoryReport(classId, term, classes) {
+    const cls = classes.find((c) => c.id === classId) || (App.classView && App.classView.getClass(classId)) || {};
+    const students = App.db.all('SELECT id, first_name, last_name FROM students WHERE class_id = ? ORDER BY last_name, first_name', [classId]);
+    const exams = App.db.all('SELECT id, title, category FROM exams WHERE class_id = ? AND term = ?', [classId, term]);
+    const cats = [];
+    exams.forEach((e) => {
+      const c = String(e.category || 'بدون دسته').trim() || 'بدون دسته';
+      if (!cats.includes(c)) cats.push(c);
+    });
+    const recs = App.db.all(`SELECT er.student_id, er.normalized, er.is_absent, e.category
+      FROM exam_records er JOIN exams e ON e.id = er.exam_id WHERE e.class_id = ? AND e.term = ?`, [classId, term]);
+    const byStudent = {};
+    students.forEach((s) => { byStudent[s.id] = { name: s.first_name + ' ' + s.last_name, cats: {}, all: [] }; });
+    recs.forEach((r) => {
+      const box = byStudent[r.student_id];
+      if (!box || r.is_absent) return;
+      const c = String(r.category || 'بدون دسته').trim() || 'بدون دسته';
+      (box.cats[c] = box.cats[c] || []).push(Number(r.normalized) || 0);
+      box.all.push(Number(r.normalized) || 0);
+    });
+    const avg = (arr) => arr && arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    const rows = Object.values(byStudent).map((b) => {
+      const values = {};
+      cats.forEach((c) => { values[c] = avg(b.cats[c]); });
+      return { name: b.name, values, total: avg(b.all) };
+    }).sort((a, b) => b.total - a.total);
+
+    const catAvg = {};
+    cats.forEach((c) => {
+      const vals = recs.filter((r) => !r.is_absent && (String(r.category || 'بدون دسته').trim() || 'بدون دسته') === c).map((r) => Number(r.normalized) || 0);
+      catAvg[c] = avg(vals);
+    });
+
+    const body = !cats.length
+      ? UI.emptyState({ icon: 'layers', title: 'دسته‌بندی‌ای ثبت نشده', text: 'در فرم آزمون‌ها «نوع آزمون» را انتخاب کنید تا گزارش دسته‌ها ساخته شود.' })
+      : `<div class="panel">
+          <div class="panel-head"><h2>${icon('layers')} میانگین دسته‌های آزمون</h2><span class="chip">${U.toFa(cats.length)} دسته</span></div>
+          <div class="panel-body">
+            <div class="perf-list">${cats.map((c, i) => `<div class="perf-row">
+              <span class="perf-rank">${U.toFa(i + 1)}</span>
+              <div class="perf-main"><strong>${U.esc(c)}</strong><span>${U.toFa(exams.filter((e) => (String(e.category || 'بدون دسته').trim() || 'بدون دسته') === c).length)} آزمون</span></div>
+              <div class="perf-score"><strong>${catAvg[c] ? U.fmtScore(catAvg[c]) : '—'}</strong><span>از ۲۰</span></div>
+            </div>`).join('')}</div>
+          </div>
+        </div>
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-head"><h2>${icon('users')} عملکرد دانش‌آموزان در دسته‌ها</h2></div>
+          <div class="panel-body flush"><div class="table-wrap"><table class="table">
+            <thead><tr><th>#</th><th>دانش‌آموز</th>${cats.map((c) => `<th>${U.esc(c)}</th>`).join('')}<th>میانگین کل</th></tr></thead>
+            <tbody>${rows.map((r, i) => `<tr>
+              <td class="num">${U.toFa(i + 1)}</td><td>${U.esc(r.name)}</td>
+              ${cats.map((c) => `<td class="num">${r.values[c] ? U.fmtScore(r.values[c]) : '—'}</td>`).join('')}
+              <td><span class="score-pill ${App.scoreClass(r.total)}">${r.total ? U.fmtScore(r.total) : '—'}</span></td>
+            </tr>`).join('')}</tbody>
+          </table></div></div>
+        </div>`;
+
+    const printHtml = `<div class="report-paper">
+      ${paperHead('گزارش عملکرد دسته‌های آزمون', [
+        ['مدرسه', cls.school_name || ''], ['کلاس', cls.name || ''], ['درس', cls.subject || ''],
+        ['نوبت', term === 2 ? 'دوم' : 'اول'], ['دانش‌آموز', U.toFa(students.length) + ' نفر'],
+        ['سال تحصیلی', cls.academic_year || ''],
+      ])}
+      <div style="padding:12px 0 4px">
+        <table>
+          <thead><tr><th>دانش‌آموز</th>${cats.map((c) => `<th>${U.esc(c)}</th>`).join('')}<th>میانگین کل</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr><td style="text-align:start">${U.esc(r.name)}</td>${cats.map((c) => `<td>${r.values[c] ? U.fmtScore(r.values[c]) : '—'}</td>`).join('')}<td><b>${r.total ? U.fmtScore(r.total) : '—'}</b></td></tr>`).join('')}
+          <tr><td style="text-align:start"><b>میانگین کلاس</b></td>${cats.map((c) => `<td><b>${catAvg[c] ? U.fmtScore(catAvg[c]) : '—'}</b></td>`).join('')}<td><b>${rows.length ? U.fmtScore(rows.reduce((s, r) => s + r.total, 0) / rows.length) : '—'}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+      ${paperFoot('گزارش دسته‌های آزمون — معلم‌یار')}
+    </div>`;
+
+    return {
+      title: 'عملکرد دسته‌ها',
+      html: body,
+      printHtml: cats.length ? printHtml : null,
+      csv: [
+        ['دانش‌آموز', ...cats, 'میانگین کل'],
+        ...rows.map((r) => [r.name, ...cats.map((c) => r.values[c] ? U.round(r.values[c], 2) : ''), r.total ? U.round(r.total, 2) : '']),
+        ['میانگین کلاس', ...cats.map((c) => catAvg[c] ? U.round(catAvg[c], 2) : ''), rows.length ? U.round(rows.reduce((s, r) => s + r.total, 0) / rows.length, 2) : ''],
+      ],
+    };
+  }
+
+  function groupReport(classId, term, classes) {
+    const cls = classes.find((c) => c.id === classId) || (App.classView && App.classView.getClass(classId)) || {};
+    const students = App.classView ? App.classView.listStudents(classId, term) : [];
+    const groups = App.db.all('SELECT * FROM fixed_groups WHERE class_id = ? ORDER BY created_at', [classId]);
+    const perf = groups.map((g) => {
+      const ids = new Set([g.leader_id, ...String(g.member_ids || '').split(',').map((x) => Number(x))].filter(Boolean).map(Number));
+      const members = students.filter((s) => ids.has(s.id));
+      const avgOf = (key, countKey) => {
+        const vals = members.filter((m) => !countKey || Number(m[countKey]) > 0).map((m) => Number(m[key]) || 0);
+        return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      };
+      const exam = avgOf('exam_avg', 'exam_count');
+      const activity = avgOf('activity_avg', 'activity_count');
+      const parts = [exam, activity].filter((v) => v != null);
+      const total = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0;
+      return {
+        name: g.name, members,
+        exam, activity, total,
+        absences: members.reduce((s, m) => s + (Number(m.absences) || 0), 0),
+        discipline: members.reduce((s, m) => s + (Number(m.disc_points) || 0), 0),
+      };
+    }).sort((a, b) => (b.total || 0) - (a.total || 0));
+
+    const html = !perf.length
+      ? `<div class="panel panel-pad">${UI.emptyState({ icon: 'users', title: 'گروهی ساخته نشده', text: 'در تب «گروه‌ها» گروه‌های ثابت کلاسی را بسازید یا گروه‌بندی تصادفی انجام دهید.', action: `<a class="btn btn-primary" href="#/class/${classId}?tab=groups">${icon('layers')} ساخت گروه</a>` })}</div>`
+      : `<div class="panel">
+          <div class="panel-head"><h2>${icon('chart')} رتبه‌بندی گروه‌ها</h2><span class="chip">${U.toFa(perf.length)} گروه · نوبت ${term === 2 ? 'دوم' : 'اول'}</span></div>
+          <div class="panel-body flush"><div class="table-wrap"><table class="table">
+            <thead><tr><th>رتبه</th><th>گروه</th><th>اعضا</th><th>میانگین آزمون</th><th>میانگین فعالیت</th><th>میانگین کل</th><th>غیبت</th><th>انضباط</th></tr></thead>
+            <tbody>${perf.map((p, i) => `<tr>
+              <td><span class="rank-badge ${i < 3 ? 'r' + (i + 1) : ''}">${U.toFa(i + 1)}</span></td>
+              <td><div class="strong">${U.esc(p.name)}</div><div class="text-xs faint">${p.members.map((m) => U.esc(m.first_name + ' ' + m.last_name)).join('، ')}</div></td>
+              <td class="num">${U.toFa(p.members.length)}</td>
+              <td class="num">${p.exam != null ? U.fmtScore(p.exam) : '—'}</td>
+              <td class="num">${p.activity != null ? U.fmtScore(p.activity) : '—'}</td>
+              <td><span class="score-pill ${App.scoreClass(p.total)}">${p.total ? U.fmtScore(p.total) : '—'}</span></td>
+              <td class="num">${U.toFa(p.absences)}</td>
+              <td class="num" style="color:${p.discipline >= 0 ? 'var(--success-ink)' : 'var(--danger-ink)'}">${p.discipline > 0 ? '+' : ''}${U.toFa(p.discipline)}</td>
+            </tr>`).join('')}</tbody>
+          </table></div></div>
+        </div>`;
+
+    const printHtml = perf.length ? `<div class="report-paper">
+      ${paperHead('گزارش عملکرد گروه‌های کلاسی', [
+        ['مدرسه', cls.school_name || ''], ['کلاس', cls.name || ''], ['درس', cls.subject || ''],
+        ['نوبت', term === 2 ? 'دوم' : 'اول'], ['گروه‌ها', U.toFa(perf.length) + ' گروه'],
+      ])}
+      <div style="padding:12px 0 4px">
+        <table>
+          <thead><tr><th>رتبه</th><th>گروه</th><th>اعضا</th><th>آزمون</th><th>فعالیت</th><th>میانگین کل</th><th>غیبت</th><th>انضباط</th></tr></thead>
+          <tbody>${perf.map((p, i) => `<tr>
+            <td>${U.toFa(i + 1)}</td><td style="text-align:start"><b>${U.esc(p.name)}</b><div style="font-size:9px;color:#64748b">${p.members.map((m) => U.esc(m.first_name + ' ' + m.last_name)).join('، ')}</div></td>
+            <td>${U.toFa(p.members.length)}</td><td>${p.exam != null ? U.fmtScore(p.exam) : '—'}</td><td>${p.activity != null ? U.fmtScore(p.activity) : '—'}</td>
+            <td><b>${p.total ? U.fmtScore(p.total) : '—'}</b></td><td>${U.toFa(p.absences)}</td><td>${p.discipline > 0 ? '+' : ''}${U.toFa(p.discipline)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>
+      ${paperFoot('گزارش عملکرد گروه‌ها — معلم‌یار')}
+    </div>` : null;
+
+    return {
+      title: 'عملکرد گروه‌ها',
+      html,
+      printHtml,
+      csv: [
+        ['رتبه', 'گروه', 'اعضا', 'میانگین آزمون', 'میانگین فعالیت', 'میانگین کل', 'غیبت', 'امتیاز انضباطی'],
+        ...perf.map((p, i) => [i + 1, p.name, p.members.map((m) => m.first_name + ' ' + m.last_name).join('، '), p.exam != null ? U.round(p.exam, 2) : '', p.activity != null ? U.round(p.activity, 2) : '', U.round(p.total, 2), p.absences, p.discipline]),
+      ],
     };
   }
 })();

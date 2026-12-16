@@ -30,6 +30,10 @@
           WHERE er.student_id = st.id AND er.is_absent = 0 AND e.term = ?), 0) AS exam_avg,
         COALESCE((SELECT AVG(ar.normalized) FROM activity_records ar JOIN activities a ON a.id = ar.activity_id
           WHERE ar.student_id = st.id AND ar.is_absent = 0 AND a.term = ?), 0) AS activity_avg,
+        (SELECT COUNT(*) FROM exam_records er JOIN exams e ON e.id = er.exam_id
+          WHERE er.student_id = st.id AND er.is_absent = 0 AND e.term = ?) AS exam_count,
+        (SELECT COUNT(*) FROM activity_records ar JOIN activities a ON a.id = ar.activity_id
+          WHERE ar.student_id = st.id AND ar.is_absent = 0 AND a.term = ?) AS activity_count,
         (SELECT COUNT(*) FROM attendance_records ar JOIN attendance_sessions ses ON ses.id = ar.session_id
           WHERE ar.student_id = st.id AND ar.status = 1 AND ses.term = ?) AS absences,
         (SELECT COUNT(*) FROM attendance_records ar JOIN attendance_sessions ses ON ses.id = ar.session_id
@@ -38,7 +42,7 @@
           FROM disciplinary_records d WHERE d.student_id = st.id AND d.term = ?), 0) AS disc_points
       FROM students st WHERE st.class_id = ?
       ORDER BY st.last_name ASC, st.first_name ASC`,
-      [term, term, term, term, term, classId]);
+      [term, term, term, term, term, term, term, classId]);
   }
   function classStats(classId, term) {
     const row = App.db.one(`
@@ -160,7 +164,7 @@
     else if (tab === 'activities') renderActivities(content, cls, term);
     else if (tab === 'discipline') renderDiscipline(content, cls, term, students);
     else if (tab === 'notes') renderNotes(content, cls);
-    else if (tab === 'groups') renderGroups(content, cls, students);
+    else if (tab === 'groups') renderGroups(content, cls, students, term);
     else renderStudents(content, cls, term, students);
 
     root.querySelectorAll('[data-tab]').forEach((btn) => {
@@ -188,7 +192,9 @@
         <div class="row wrap">
           <div class="search-box" style="width:190px">${icon('search')}<input class="input" id="studentFilter" placeholder="جست‌وجوی دانش‌آموز…"></div>
           <button class="btn btn-sm" id="bulkAddStudents">${icon('user-plus')} افزودن گروهی</button>
+          <button class="btn btn-sm" id="transferStudents">${icon('arrow-right-left')} انتقال گروهی</button>
           <button class="btn btn-sm" id="exportStudents">${icon('download')} CSV</button>
+          <button class="btn btn-sm" id="exportStudentsX">${icon('grid')} Excel</button>
           <button class="btn btn-primary btn-sm" id="addStudent">${icon('plus')} دانش‌آموز</button>
         </div>
       </div>
@@ -209,7 +215,9 @@
     content.querySelector('#addStudent')?.addEventListener('click', add);
     content.querySelector('#emptyAddStudent')?.addEventListener('click', add);
     content.querySelector('#bulkAddStudents')?.addEventListener('click', () => bulkAddStudents(cls.id));
+    content.querySelector('#transferStudents')?.addEventListener('click', () => transferStudentsModal(cls, students));
     content.querySelector('#exportStudents')?.addEventListener('click', () => exportStudentsCSV(cls, students));
+    content.querySelector('#exportStudentsX')?.addEventListener('click', () => exportStudentsXlsx(cls, students));
     const filter = content.querySelector('#studentFilter');
     if (filter) {
       filter.addEventListener('input', () => {
@@ -235,6 +243,7 @@
           { label: 'ویرایش مشخصات', icon: 'edit', onClick: () => App.actions.editStudent(cls.id, st) },
           { label: 'ثبت مورد انضباطی', icon: 'shield', onClick: () => addDiscipline(cls.id, st.id) },
           { label: 'تماس با اولیا', icon: 'phone', onClick: () => st.phone ? (location.href = 'tel:' + st.phone) : UI.toast('شماره تماس ثبت نشده است.', 'warning') },
+          { label: 'پیامک به اولیا', icon: 'message', onClick: () => smsParent(st, cls) },
           { divider: true },
           { label: 'حذف دانش‌آموز', icon: 'trash', danger: true, onClick: () => App.actions.deleteStudent(st) },
         ], { head: `<strong>${U.esc(st.first_name + ' ' + st.last_name)}</strong><small>${U.esc(cls.name)}</small>` });
@@ -271,7 +280,13 @@
       title: 'افزودن گروهی دانش‌آموزان',
       subtitle: 'هر دانش‌آموز در یک خط: نام، نام خانوادگی، نام پدر، شماره تماس',
       icon: 'users',
-      body: `<div class="field">
+      body: `<div class="row wrap mb-2">
+        <button class="btn btn-sm" id="studentTplX">${icon('grid')} دانلود قالب اکسل</button>
+        <button class="btn btn-sm btn-soft" id="studentImportX">${icon('upload')} بارگذاری اکسل / CSV</button>
+        <input type="file" id="studentFile" accept=".xlsx,.csv,.txt,text/csv" hidden>
+        <span class="text-xs faint" style="align-self:center">پس از بارگذاری، فهرست را بررسی و ویرایش کنید.</span>
+      </div>
+      <div class="field">
         <label>فهرست دانش‌آموزان</label>
         <textarea class="textarea" id="bulkStudents" rows="10" style="min-height:190px;font-family:inherit" placeholder="علی، رضایی، حسین، ۰۹۱۲۱۲۳۴۵۶۷
 سارا، محمدی، رضا، ۰۹۳۵۱۲۳۴۵۶۷"></textarea>
@@ -279,6 +294,31 @@
       </div>`,
       footer: `<button class="btn" data-modal-close>انصراف</button><button class="btn btn-primary" id="doBulkAdd">${icon('user-plus')} افزودن</button>`,
       onMount(body, close) {
+        body.querySelector('#studentTplX').addEventListener('click', () => {
+          U.downloadXlsx([{
+            name: 'دانش‌آموزان',
+            rows: [['نام', 'نام خانوادگی', 'نام پدر', 'تلفن'], ['علی', 'رضایی', 'حسین', '09121234567']],
+            widths: [18, 22, 20, 18],
+          }], 'student-template.xlsx');
+          UI.toast('قالب اکسل آماده شد.', 'success');
+        });
+        body.querySelector('#studentImportX').addEventListener('click', () => body.querySelector('#studentFile').click());
+        body.querySelector('#studentFile').addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            const sheets = await U.readSpreadsheet(file);
+            const rows = (sheets[0] && sheets[0].rows) || [];
+            const lines = studentRowsToLines(rows);
+            if (!lines.length) { UI.toast('در فایل، ردیف دانش‌آموز معتبری پیدا نشد.', 'warning'); return; }
+            body.querySelector('#bulkStudents').value = lines.join('\n');
+            UI.toast(`${U.toFa(lines.length)} دانش‌آموز از فایل خوانده شد؛ سپس «افزودن» را بزنید.`, 'success');
+          } catch (err) {
+            UI.toast(err && err.message ? err.message : 'خواندن فایل ممکن نشد.', 'error');
+          } finally {
+            e.target.value = '';
+          }
+        });
         body.querySelector('#doBulkAdd').addEventListener('click', () => {
           const text = body.querySelector('#bulkStudents').value;
           const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -291,7 +331,7 @@
               const first = parts[0];
               const last = parts[1] || '—';
               const father = parts[2] || '';
-              const phone = (parts[3] || '').replace(/[^\d۰-۹]/g, '');
+              const phone = U.toEn(parts[3] || '').replace(/[^\d]/g, '');
               App.db.run('INSERT INTO students(class_id, first_name, last_name, father_name, phone, photo, created_at) VALUES(?,?,?,?,?,?,?)',
                 [classId, first, last, father, phone, '', Date.now()]);
               count++;
@@ -310,6 +350,96 @@
     students.forEach((s, i) => rows.push([i + 1, s.first_name, s.last_name, s.father_name || '', s.phone || '', U.round(s.exam_avg, 2), U.round(s.activity_avg, 2), s.absences, s.tardies, s.disc_points]));
     U.downloadText(U.toCSV(rows), `students-${cls.name}-${U.todayJalali().replace(/\//g, '-')}.csv`, 'text/csv;charset=utf-8');
     UI.toast('فایل CSV آماده شد.', 'success');
+  }
+
+  function exportStudentsXlsx(cls, students) {
+    const rows = [
+      ['ردیف', 'نام', 'نام خانوادگی', 'نام پدر', 'تلفن', 'کد ملی', 'میانگین آزمون', 'میانگین فعالیت', 'غیبت', 'تأخیر', 'امتیاز انضباطی'],
+    ];
+    students.forEach((s, i) => rows.push([i + 1, s.first_name, s.last_name, s.father_name || '', s.phone || '', s.national_id || '', U.round(s.exam_avg, 2), U.round(s.activity_avg, 2), s.absences, s.tardies, s.disc_points]));
+    U.downloadXlsx([{ name: 'دانش‌آموزان', rows, widths: [7, 16, 20, 16, 16, 15, 14, 14, 9, 9, 14] }],
+      `students-${cls.name}-${U.todayJalali().replace(/\//g, '-')}.xlsx`);
+    UI.toast('فایل اکسل آماده شد.', 'success');
+  }
+
+  function studentRowsToLines(rows) {
+    const clean = (rows || []).filter((r) => (r || []).some((c) => String(c == null ? '' : c).trim()));
+    if (!clean.length) return [];
+    const header = (clean[0] || []).map((c) => U.normalizeText(String(c || '')).replace(/\s+/g, ' ').trim());
+    const firstIdx = header.findIndex((h) => h === 'نام' || h === 'first name' || h === 'firstname');
+    const lastIdx = header.findIndex((h) => h.includes('خانوادگی') || h === 'last name' || h === 'lastname');
+    const fatherIdx = header.findIndex((h) => h.includes('نام پدر') || h === 'father name');
+    const phoneIdx = header.findIndex((h) => h.includes('تلفن') || h.includes('موبایل') || h.includes('همراه') || h.includes('mobile') || h.includes('phone'));
+    const hasHeader = firstIdx >= 0 || lastIdx >= 0;
+    const idx = {
+      first: firstIdx >= 0 ? firstIdx : 0,
+      last: lastIdx >= 0 ? lastIdx : 1,
+      father: fatherIdx >= 0 ? fatherIdx : 2,
+      phone: phoneIdx >= 0 ? phoneIdx : 3,
+    };
+    function phoneFix(v) {
+      let p = U.toEn(String(v == null ? '' : v)).replace(/[^\d]/g, '');
+      if (p.length === 10 && p.startsWith('9')) p = '0' + p;
+      if (p.length === 12 && p.startsWith('98')) p = '0' + p.slice(2);
+      return p;
+    }
+    return clean.slice(hasHeader ? 1 : 0).map((r) => {
+      const first = String(r[idx.first] == null ? '' : r[idx.first]).trim();
+      const last = String(r[idx.last] == null ? '' : r[idx.last]).trim();
+      if (!first && !last) return '';
+      return [first || '—', last || '—', String(r[idx.father] == null ? '' : r[idx.father]).trim(), phoneFix(r[idx.phone])].join('، ');
+    }).filter(Boolean);
+  }
+
+  function transferStudentsModal(cls, students) {
+    const classes = App.db.all(`SELECT c.*, s.name AS school_name FROM classrooms c JOIN schools s ON s.id = c.school_id
+      WHERE c.id <> ? ORDER BY s.name, c.name`, [cls.id]);
+    if (!classes.length) { UI.toast('کلاس دیگری برای انتقال وجود ندارد. ابتدا کلاس مقصد را بسازید.', 'warning'); return; }
+    UI.modal({
+      title: 'انتقال گروهی دانش‌آموزان',
+      subtitle: `${cls.name} · ${U.toFa(students.length)} دانش‌آموز`,
+      icon: 'arrow-right-left',
+      size: 'lg',
+      body: `<div class="field mb-2"><label for="transferTarget">کلاس مقصد</label>
+          <select class="select" id="transferTarget">${classes.map((c) => `<option value="${c.id}">${U.esc(c.name)} — ${U.esc(c.school_name)}</option>`).join('')}</select></div>
+        <div class="row between mb-1"><span class="text-xs muted">دانش‌آموزان مورد نظر را انتخاب کنید.</span>
+          <button class="btn btn-sm btn-ghost" id="transferAll">انتخاب همه</button></div>
+        <div class="sms-recipients">${students.map((st) => `<label class="sms-row">
+          <input type="checkbox" data-transfer-student="${st.id}" checked>
+          <div class="sms-main"><strong>${U.esc(st.first_name + ' ' + st.last_name)}</strong><span>${U.esc(st.father_name || '')}</span></div>
+        </label>`).join('')}</div>
+        <div class="info-box" style="margin-top:12px">${icon('info')}<div>مشخصات دانش‌آموز منتقل می‌شود؛ نمرات و سوابق ثبت‌شده در کلاس فعلی باقی می‌مانند.</div></div>`,
+      footer: `<button class="btn" data-modal-close>انصراف</button><button class="btn btn-primary" id="doTransfer">${icon('arrow-right-left')} انتقال</button>`,
+      onMount(body, close) {
+        body.querySelector('#transferAll').addEventListener('click', () => {
+          const boxes = [...body.querySelectorAll('[data-transfer-student]')];
+          const all = boxes.every((b) => b.checked);
+          boxes.forEach((b) => { b.checked = !all; });
+        });
+        body.querySelector('#doTransfer').addEventListener('click', () => {
+          const ids = [...body.querySelectorAll('[data-transfer-student]:checked')].map((b) => Number(b.getAttribute('data-transfer-student')));
+          const target = Number(body.querySelector('#transferTarget').value);
+          if (!ids.length) { UI.toast('حداقل یک دانش‌آموز را انتخاب کنید.', 'warning'); return; }
+          if (!target || target === cls.id) { UI.toast('کلاس مقصد را انتخاب کنید.', 'warning'); return; }
+          App.db.tx(() => {
+            ids.forEach((id) => App.db.run('UPDATE students SET class_id = ? WHERE id = ?', [target, id]));
+            const moved = new Set(ids);
+            App.db.all('SELECT * FROM fixed_groups').forEach((g) => {
+              let members = String(g.member_ids || '').split(',').map((x) => Number(x)).filter(Boolean);
+              const leader = Number(g.leader_id) || 0;
+              if (!moved.has(leader) && !members.some((id) => moved.has(id))) return;
+              members = members.filter((id) => !moved.has(id));
+              const nextLeader = moved.has(leader) ? (members[0] || null) : (leader || null);
+              if (!members.length && !nextLeader) App.db.run('DELETE FROM fixed_groups WHERE id = ?', [g.id]);
+              else App.db.run('UPDATE fixed_groups SET member_ids = ?, leader_id = ? WHERE id = ?', [members.join(','), nextLeader, g.id]);
+            });
+          });
+          close();
+          UI.toast(`${U.toFa(ids.length)} دانش‌آموز منتقل شد.`, 'success');
+          App.rerender();
+        });
+      },
+    });
   }
 
   /* ------------------------- student profile ---------------------------- */
@@ -355,6 +485,7 @@
           </div>
         </div>
         <div class="row wrap">
+          <button class="btn btn-sm" id="profileSms">${icon('message')} پیامک</button>
           <button class="btn btn-sm" id="profileEdit">${icon('edit')} ویرایش</button>
           <button class="btn btn-sm btn-primary" id="profilePrint">${icon('printer')} کارنامه</button>
         </div>
@@ -402,6 +533,7 @@
           });
         });
         body.querySelector('#profileEdit').addEventListener('click', () => { close(); App.actions.editStudent(classId, st); });
+        body.querySelector('#profileSms').addEventListener('click', () => smsParent(st, cls));
         body.querySelector('#profilePrint').addEventListener('click', () => { close(); App.go(`/reports?type=card&student=${studentId}&class=${classId}`); });
       },
     });
@@ -432,7 +564,11 @@
     <div class="panel">
       <div class="panel-head">
         <h2>${icon('clipboard-check')} جلسات حضور و غیاب</h2>
-        <button class="btn btn-primary btn-sm" id="newSession">${icon('plus')} تشکیل جلسه</button>
+        <div class="row wrap">
+          <button class="btn btn-sm" id="attX">${icon('grid')} Excel</button>
+          <button class="btn btn-sm" id="attSms">${icon('message')} پیامک غایبین</button>
+          <button class="btn btn-primary btn-sm" id="newSession">${icon('plus')} تشکیل جلسه</button>
+        </div>
       </div>
       <div class="panel-body ${list.length ? 'flush' : ''}">
         ${list.length ? `<div class="list">${list.map((s) => {
@@ -464,6 +600,8 @@
     const openNew = () => newSessionModal(cls, term, list.length ? Math.max.apply(null, list.map((x) => x.session_number)) + 1 : 1);
     content.querySelector('#newSession')?.addEventListener('click', openNew);
     content.querySelector('#emptyNewSession')?.addEventListener('click', openNew);
+    content.querySelector('#attX')?.addEventListener('click', () => exportAttendanceXlsx(cls, term));
+    content.querySelector('#attSms')?.addEventListener('click', () => smsAbsentees(cls, term));
     content.querySelectorAll('[data-session-open]').forEach((btn) => btn.addEventListener('click', () => openAttendanceSheet(Number(btn.getAttribute('data-session-open')), cls, term)));
     content.querySelectorAll('[data-session-edit]').forEach((btn) => btn.addEventListener('click', () => {
       const s = list.find((x) => Number(x.id) === Number(btn.getAttribute('data-session-edit')));
@@ -618,6 +756,7 @@
         <h2>${icon('file-text')} آزمون‌های ثبت‌شده</h2>
         <div class="row">
           <button class="btn btn-sm" id="examCSV">${icon('download')} CSV</button>
+          <button class="btn btn-sm" id="examX">${icon('grid')} Excel</button>
           <button class="btn btn-primary btn-sm" id="addExam">${icon('plus')} آزمون جدید</button>
         </div>
       </div>
@@ -634,6 +773,7 @@
     content.querySelector('#addExam')?.addEventListener('click', add);
     content.querySelector('#emptyAddExam')?.addEventListener('click', add);
     content.querySelector('#examCSV')?.addEventListener('click', () => exportRecordsCSV(cls, term, 'exam'));
+    content.querySelector('#examX')?.addEventListener('click', () => exportRecordsXlsx(cls, term, 'exam'));
     bindRecordRows(content, cls, term, 'exam', list);
   }
 
@@ -650,6 +790,7 @@
         <h2>${icon('activity')} فعالیت‌ها و تکالیف</h2>
         <div class="row">
           <button class="btn btn-sm" id="actCSV">${icon('download')} CSV</button>
+          <button class="btn btn-sm" id="actX">${icon('grid')} Excel</button>
           <button class="btn btn-primary btn-sm" id="addActivity">${icon('plus')} فعالیت جدید</button>
         </div>
       </div>
@@ -666,6 +807,7 @@
     content.querySelector('#addActivity')?.addEventListener('click', add);
     content.querySelector('#emptyAddActivity')?.addEventListener('click', add);
     content.querySelector('#actCSV')?.addEventListener('click', () => exportRecordsCSV(cls, term, 'activity'));
+    content.querySelector('#actX')?.addEventListener('click', () => exportRecordsXlsx(cls, term, 'activity'));
     bindRecordRows(content, cls, term, 'activity', list);
   }
 
@@ -685,6 +827,9 @@
           <div class="text-xs faint">میانگین از ۲۰</div>
         </div>
         <button class="btn btn-sm btn-soft" data-record-edit="${e.id}">${icon('edit')} ثبت نمرات</button>
+        <button class="icon-btn" data-record-quick="${e.id}" style="width:32px;height:32px" title="ورود سریع نمرات">${icon('zap')}</button>
+        <button class="icon-btn" data-record-curve="${e.id}" style="width:32px;height:32px" title="تصحیح منحنی">${icon('trending-up')}</button>
+        ${isExam ? `<button class="icon-btn" data-record-sms="${e.id}" style="width:32px;height:32px" title="پیامک نتایج">${icon('message')}</button>` : ''}
         <button class="icon-btn" data-record-del="${e.id}" style="width:32px;height:32px" title="حذف">${icon('trash')}</button>
       </div>
     </div>`;
@@ -695,6 +840,21 @@
       const id = Number(btn.getAttribute('data-record-edit'));
       const item = list.find((x) => x.id === id);
       if (item) openGradeSheet(cls, term, kind, item);
+    }));
+    content.querySelectorAll('[data-record-quick]').forEach((btn) => btn.addEventListener('click', () => {
+      const id = Number(btn.getAttribute('data-record-quick'));
+      const item = list.find((x) => x.id === id);
+      if (item) openQuickGrade(cls, term, kind, item, 0);
+    }));
+    content.querySelectorAll('[data-record-curve]').forEach((btn) => btn.addEventListener('click', () => {
+      const id = Number(btn.getAttribute('data-record-curve'));
+      const item = list.find((x) => x.id === id);
+      if (item) curveModal(cls, term, kind, item);
+    }));
+    content.querySelectorAll('[data-record-sms]').forEach((btn) => btn.addEventListener('click', () => {
+      const id = Number(btn.getAttribute('data-record-sms'));
+      const item = list.find((x) => x.id === id);
+      if (item) smsResults(cls, term, kind, item);
     }));
     content.querySelectorAll('[data-record-del]').forEach((btn) => btn.addEventListener('click', () => {
       const id = Number(btn.getAttribute('data-record-del'));
@@ -783,6 +943,11 @@
       body: `<div class="row between wrap mb-1">
         <div class="row"><span class="chip chip-info">${icon('info')} نمرهٔ اصلی: ${U.esc(info.title)}</span><span class="chip">میانگین از ۲۰ محاسبه می‌شود</span></div>
         <div class="row"><button class="btn btn-sm" id="fillMax">${icon('check')} همهٔ حاضرین نمرهٔ کامل</button><button class="btn btn-sm btn-ghost" id="clearScores">پاک‌کردن</button></div>
+        <div class="row wrap">
+          <button class="btn btn-sm btn-soft" id="quickGrade">${icon('zap')} ورود سریع</button>
+          <button class="btn btn-sm btn-soft" id="bulkGrade">${icon('users')} ثبت گروهی</button>
+          <button class="btn btn-sm btn-soft" id="gradeCurve">${icon('trending-up')} تصحیح منحنی</button>
+        </div>
       </div>
       <div class="grade-entry" id="gradeEntry">${rows}</div>`,
       footer: `<span class="text-xs muted" style="margin-inline-end:auto">${icon('user-x')} = غایب</span>
@@ -845,6 +1010,18 @@
             row.querySelector('[data-note]').value = '';
             updateRow(row);
           });
+        });
+        body.querySelector('#quickGrade').addEventListener('click', () => {
+          close();
+          openQuickGrade(cls, term, kind, item, 0);
+        });
+        body.querySelector('#bulkGrade').addEventListener('click', () => {
+          close();
+          bulkGradeModal(cls, term, kind, item);
+        });
+        body.querySelector('#gradeCurve').addEventListener('click', () => {
+          close();
+          curveModal(cls, term, kind, item);
         });
         body.querySelector('#saveGrades').addEventListener('click', () => {
           let saved = 0;
@@ -915,7 +1092,7 @@
       <div class="panel" style="grid-column: span 2">
         <div class="panel-head">
           <h2>${icon('shield')} موارد انضباطی</h2>
-          <button class="btn btn-primary btn-sm" id="addDisc">${icon('plus')} ثبت مورد</button>
+          <div class="row"><button class="btn btn-sm" id="discX">${icon('grid')} Excel</button><button class="btn btn-primary btn-sm" id="addDisc">${icon('plus')} ثبت مورد</button></div>
         </div>
         <div class="panel-body ${list.length ? 'flush' : ''}">
           ${list.length ? `<div class="list">${list.map((d) => `<div class="list-row">
@@ -945,6 +1122,7 @@
     const add = () => addDiscipline(cls.id, students[0] ? students[0].id : null);
     content.querySelector('#addDisc')?.addEventListener('click', add);
     content.querySelector('#emptyAddDisc')?.addEventListener('click', add);
+    content.querySelector('#discX')?.addEventListener('click', () => exportDisciplineXlsx(cls, term, students));
     content.querySelectorAll('[data-disc-del]').forEach((btn) => btn.addEventListener('click', () => {
       UI.confirm({ message: 'این مورد انضباطی حذف شود؟', confirmText: 'حذف' }).then((ok) => {
         if (!ok) return;
@@ -1040,10 +1218,27 @@
   }
 
   /* ----------------------------- groups --------------------------------- */
-  function renderGroups(content, cls, students) {
+  function renderGroups(content, cls, students, term) {
     const groups = App.db.all('SELECT * FROM fixed_groups WHERE class_id = ? ORDER BY created_at DESC', [cls.id]);
     const studentMap = {};
     students.forEach((s) => studentMap[s.id] = s);
+    const perf = groups.map((g) => {
+      const ids = new Set([g.leader_id, ...String(g.member_ids || '').split(',').map((x) => Number(x))].filter(Boolean).map(Number));
+      const members = students.filter((s) => ids.has(s.id));
+      const avgOf = (key, countKey) => {
+        const vals = members.filter((m) => !countKey || Number(m[countKey]) > 0).map((m) => Number(m[key]) || 0);
+        return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      };
+      const exam = avgOf('exam_avg', 'exam_count');
+      const act = avgOf('activity_avg', 'activity_count');
+      const parts = [exam, act].filter((v) => v != null);
+      const total = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0;
+      return {
+        group: g, members, exam, act, total,
+        absences: members.reduce((s, m) => s + (Number(m.absences) || 0), 0),
+        disc: members.reduce((s, m) => s + (Number(m.disc_points) || 0), 0),
+      };
+    }).sort((a, b) => (b.total || 0) - (a.total || 0));
     content.innerHTML = `<div class="panel">
       <div class="panel-head">
         <h2>${icon('layers')} گروه‌های ثابت کلاسی <span class="chip">${U.toFa(groups.length)} گروه</span></h2>
@@ -1068,7 +1263,24 @@
           text: 'گروه‌های ثابت کلاسی بسازید یا با یک کلیک دانش‌آموزان را به‌صورت تصادفی گروه‌بندی کنید.', action: `<button class="btn btn-primary" id="emptyAddGroup">${icon('plus')} ساخت گروه</button>`,
         })}
       </div>
-    </div>`;
+    </div>
+    ${perf.length ? `<div class="panel" style="margin-top:16px">
+      <div class="panel-head">
+        <h2>${icon('chart')} عملکرد گروه‌ها <span class="chip">نوبت ${term === 2 ? 'دوم' : 'اول'}</span></h2>
+        <span class="text-xs muted">میانگین نمرات، غیبت و امتیاز انضباطی اعضا</span>
+      </div>
+      <div class="panel-body">
+        <div class="perf-list">${perf.map((p, i) => `<div class="perf-row">
+          <span class="perf-rank">${U.toFa(i + 1)}</span>
+          <div class="perf-main">
+            <strong>${U.esc(p.group.name)} <span class="chip" style="font-size:9px">${U.toFa(p.members.length)} عضو</span></strong>
+            <span>آزمون ${p.exam != null ? U.fmtScore(p.exam) : '—'} · فعالیت ${p.act != null ? U.fmtScore(p.act) : '—'} · ${U.toFa(p.absences)} غیبت · ${p.disc > 0 ? '+' : ''}${U.toFa(p.disc)} انضباط</span>
+          </div>
+          <div class="perf-score"><strong>${p.total ? U.fmtScore(p.total) : '—'}</strong><span>از ۲۰</span></div>
+        </div>`).join('')}</div>
+        <div class="hint" style="margin-top:10px">${icon('info')} رتبه‌بندی بر اساس میانگین نمرات آزمون و فعالیت اعضای هر گروه در نوبت جاری است.</div>
+      </div>
+    </div>` : ''}`;
     const add = () => groupForm(cls.id, students, null);
     content.querySelector('#addGroup')?.addEventListener('click', add);
     content.querySelector('#emptyAddGroup')?.addEventListener('click', add);
@@ -1148,6 +1360,597 @@
         body.querySelector('#shuffleBtn').addEventListener('click', run);
         run();
       },
+    });
+  }
+
+  /* ---------------------- quick grading / bulk / curve ------------------ */
+  function recordMeta(kind) {
+    return kind === 'exam'
+      ? { table: 'exam_records', col: 'exam_id', label: 'آزمون' }
+      : { table: 'activity_records', col: 'activity_id', label: 'فعالیت' };
+  }
+  function classStudents(cls) {
+    return App.db.all('SELECT id, first_name, last_name, photo, phone, father_name FROM students WHERE class_id = ? ORDER BY last_name, first_name', [cls.id]);
+  }
+  function saveRecordValue(kind, itemId, studentId, raw, normalized, absent, note) {
+    const m = recordMeta(kind);
+    App.db.run(`INSERT INTO ${m.table}(${m.col}, student_id, score, normalized, is_absent, note) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(${m.col}, student_id) DO UPDATE SET score=excluded.score, normalized=excluded.normalized, is_absent=excluded.is_absent, note=excluded.note`,
+      [itemId, studentId, raw, normalized, absent ? 1 : 0, note || '']);
+  }
+  function rawFromNormalized(norm, type) {
+    const t = String(type);
+    if (t === '100') return U.round(norm * 5, 2);
+    if (t === '10') return U.round(norm / 2, 2);
+    return U.round(norm, 2);
+  }
+
+  function openQuickGrade(cls, term, kind, item, startIndex) {
+    const info = App.gradingInfo(item.grading_type);
+    const type = String(item.grading_type || '20');
+    const m = recordMeta(kind);
+    const students = classStudents(cls);
+    if (!students.length) { UI.toast('این کلاس دانش‌آموزی ندارد.', 'warning'); return; }
+    const records = {};
+    App.db.all(`SELECT * FROM ${m.table} WHERE ${m.col} = ?`, [item.id]).forEach((r) => { records[r.student_id] = r; });
+    let idx = Math.max(0, Math.min(students.length - 1, Number(startIndex) || 0));
+    let buffer = '';
+    let absent = false;
+    let finished = false;
+    let typed = false;
+
+    function loadCurrent() {
+      const rec = records[students[idx].id];
+      absent = !!(rec && rec.is_absent);
+      buffer = rec && !rec.is_absent && rec.score != null ? String(rec.score) : '';
+      typed = false;
+    }
+    loadCurrent();
+
+    const qual = info.qualitative;
+    const pad = qual ? '' : `<div class="qg-presets" id="qgPresets">
+        ${[20, 18, 15, 12, 10].filter((v) => v <= info.max).map((v) => `<button type="button" data-preset="${v}">${U.toFa(v)}</button>`).join('')}
+        <button type="button" data-preset="">پاک</button>
+        <button type="button" data-absent-preset style="color:var(--danger-ink);border-color:color-mix(in srgb, var(--danger) 30%, transparent)">غایب</button>
+      </div>
+      <div class="qg-pad" id="qgPad">
+        ${[7, 8, 9, 4, 5, 6, 1, 2, 3].map((n) => `<button type="button" class="qg-key" data-key="${n}">${U.toFa(n)}</button>`).join('')}
+        <button type="button" class="qg-key" data-key=".">٫</button>
+        <button type="button" class="qg-key" data-key="0">۰</button>
+        <button type="button" class="qg-key warn" data-key="back" aria-label="پاک‌کردن رقم">⌫</button>
+      </div>`;
+    const qualButtons = qual ? `<div class="qg-qual" id="qgQual">
+        ${App.QUAL_OPTIONS[type].map((op) => `<button type="button" data-qval="${op.value}">${U.esc(op.label)}</button>`).join('')}
+        <button type="button" class="btn btn-danger" data-qabsent>غایب</button>
+        <button type="button" class="btn" data-qclear>پاک‌کردن نمره</button>
+      </div>` : '';
+
+    const modal = UI.modal({
+      size: 'qg',
+      title: 'ورود سریع نمرات',
+      subtitle: `${U.esc(item.title)} · ${cls.name}`,
+      icon: 'zap',
+      autofocus: false,
+      body: `<div class="quick-grade">
+        <div class="qg-head" id="qgHead"></div>
+        <div class="qg-score"><strong id="qgScore">—</strong><span id="qgHint">${qual ? U.esc(info.title) : `از ${U.toFa(info.max)}`}</span></div>
+        <div id="qgInput">${qualButtons}${pad}
+          <div class="qg-nav"><button type="button" class="btn" id="qgPrev">${icon('arrow-right')} قبلی</button><button type="button" class="btn btn-primary" id="qgNext">ثبت و بعدی ${icon('arrow-left')}</button></div>
+          <div class="qg-tip text-xs muted">${icon('info')} ${qual ? 'با انتخاب هر گزینه، نمره ثبت و به دانش‌آموز بعدی می‌روید.' : 'با کلیدهای عددی و Enter هم می‌توانید نمره ثبت کنید.'}</div>
+        </div>
+      </div>`,
+      onMount(body, close) {
+        const head = body.querySelector('#qgHead');
+        const scoreEl = body.querySelector('#qgScore');
+        const hintEl = body.querySelector('#qgHint');
+        const inputWrap = body.querySelector('#qgInput');
+
+        function labelFor(val) {
+          if (qual) {
+            const op = (App.QUAL_OPTIONS[type] || []).find((x) => Number(x.value) === Number(val));
+            return op ? op.label : '';
+          }
+          return '';
+        }
+        function render() {
+          if (finished) return;
+          const st = students[idx];
+          const rec = records[st.id];
+          head.innerHTML = `${UI.avatar(st.first_name + ' ' + st.last_name, st.photo, 'avatar-sm', U.colorFor(st.last_name))}
+            <div class="qg-name"><strong>${U.esc(st.first_name + ' ' + st.last_name)}</strong><span>${U.toFa(idx + 1)} از ${U.toFa(students.length)} · ${m.label} «${U.esc(item.title)}»</span></div>
+            <span class="chip ${rec && rec.is_absent ? 'chip-danger' : rec ? 'chip-success' : ''}">${rec && rec.is_absent ? 'غایب' : rec ? 'ثبت‌شده' : 'بدون نمره'}</span>`;
+          const shown = absent ? 'غایب' : (buffer === '' ? '—' : (qual ? labelFor(buffer) : U.toFa(buffer)));
+          scoreEl.textContent = shown;
+          scoreEl.classList.toggle('empty', !absent && buffer === '');
+          scoreEl.style.color = absent ? 'var(--danger-ink)' : '';
+          hintEl.textContent = absent ? 'دانش‌آموز غایب است' : qual ? U.esc(info.title) : `از ${U.toFa(info.max)} · برای ثبت بعدی Enter`;
+        }
+        function renderDone() {
+          head.innerHTML = `${icon('check-circle')}<div class="qg-name"><strong>ثبت سریع کامل شد</strong><span>${U.toFa(students.length)} دانش‌آموز بررسی شد</span></div>`;
+          scoreEl.textContent = '✓';
+          scoreEl.classList.remove('empty');
+          scoreEl.style.color = 'var(--success)';
+          hintEl.textContent = 'همهٔ نمرات ذخیره شدند.';
+          inputWrap.innerHTML = `<div class="qg-done"><div class="big">${icon('check')}</div><p class="text-sm muted">نمرات به‌صورت خودکار ذخیره شد.</p>
+            <div class="row" style="justify-content:center;margin-top:14px"><button class="btn" id="qgAgain">شروع دوباره</button><button class="btn btn-primary" id="qgFinish">بستن</button></div></div>`;
+          inputWrap.querySelector('#qgAgain').addEventListener('click', () => { idx = 0; finished = false; loadCurrent(); renderInput(); render(); });
+          inputWrap.querySelector('#qgFinish').addEventListener('click', () => { close(); });
+        }
+        function renderInput() {
+          inputWrap.innerHTML = `${qual ? qualButtons : pad}
+            <div class="qg-nav"><button type="button" class="btn" id="qgPrev">${icon('arrow-right')} قبلی</button><button type="button" class="btn btn-primary" id="qgNext">ثبت و بعدی ${icon('arrow-left')}</button></div>
+            <div class="qg-tip text-xs muted">${icon('info')} ${qual ? 'با انتخاب هر گزینه، نمره ثبت و به دانش‌آموز بعدی می‌روید.' : 'با کلیدهای عددی و Enter هم می‌توانید نمره ثبت کنید.'}</div>`;
+          bindInput();
+        }
+        function press(key) {
+          if (finished) return;
+          absent = false;
+          if (key === 'back') { typed = true; buffer = buffer.slice(0, -1); }
+          else if (key === '.') {
+            if (!typed) buffer = '';
+            typed = true;
+            if (!buffer.includes('.')) buffer = (buffer || '0') + '.';
+          }
+          else {
+            if (!typed) buffer = '';
+            typed = true;
+            if (buffer.includes('.') && buffer.split('.')[1].length >= 2) return;
+            let next = buffer + key;
+            if (next.startsWith('0') && next.length > 1 && next[1] !== '.') next = next.replace(/^0+/, '');
+            if (Number(next) > info.max) return;
+            buffer = next;
+          }
+          render();
+        }
+        function commit(advance) {
+          if (finished) return;
+          const st = students[idx];
+          const rec = records[st.id] || {};
+          if (absent) {
+            saveRecordValue(kind, item.id, st.id, 0, 0, true, rec.note || '');
+            records[st.id] = Object.assign({}, rec, { score: 0, normalized: 0, is_absent: 1 });
+          } else if (buffer === '') {
+            App.db.run(`DELETE FROM ${m.table} WHERE ${m.col} = ? AND student_id = ?`, [item.id, st.id]);
+            delete records[st.id];
+          } else {
+            const raw = Math.min(info.max, Number(buffer) || 0);
+            const norm = U.normalizeScore(raw, type);
+            saveRecordValue(kind, item.id, st.id, raw, norm, false, rec.note || '');
+            records[st.id] = Object.assign({}, rec, { score: raw, normalized: norm, is_absent: 0 });
+          }
+          if (!advance) { render(); return; }
+          if (idx < students.length - 1) { idx++; loadCurrent(); render(); }
+          else { finished = true; renderDone(); }
+        }
+        function bindInput() {
+          inputWrap.querySelectorAll('[data-key]').forEach((btn) => btn.addEventListener('click', () => press(btn.getAttribute('data-key'))));
+          inputWrap.querySelectorAll('[data-preset]').forEach((btn) => btn.addEventListener('click', () => {
+            buffer = btn.getAttribute('data-preset');
+            absent = false;
+            typed = false;
+            render();
+          }));
+          inputWrap.querySelector('[data-absent-preset]')?.addEventListener('click', () => {
+            absent = true;
+            buffer = '';
+            typed = false;
+            render();
+          });
+          inputWrap.querySelectorAll('[data-qval]').forEach((btn) => btn.addEventListener('click', () => {
+            buffer = btn.getAttribute('data-qval');
+            absent = false;
+            render();
+            commit(true);
+          }));
+          inputWrap.querySelector('[data-qabsent]')?.addEventListener('click', () => { absent = true; buffer = ''; render(); commit(true); });
+          inputWrap.querySelector('[data-qclear]')?.addEventListener('click', () => { absent = false; buffer = ''; render(); commit(true); });
+          inputWrap.querySelector('#qgPrev')?.addEventListener('click', () => {
+            commit(false);
+            if (idx > 0) { idx--; loadCurrent(); render(); }
+          });
+          inputWrap.querySelector('#qgNext')?.addEventListener('click', () => commit(true));
+        }
+        function keyHandler(e) {
+          if (finished) return;
+          if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+          else if (e.key === '.' || e.key === '٫') { e.preventDefault(); press('.'); }
+          else if (e.key === 'Backspace') { e.preventDefault(); press('back'); }
+          else if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+        }
+        modal.overlay.addEventListener('keydown', keyHandler);
+        modal.overlay.tabIndex = -1;
+        modal.overlay.focus({ preventScroll: true });
+        render();
+        bindInput();
+      },
+      onClose() { App.rerender(); },
+    });
+    return modal;
+  }
+
+  function bulkGradeModal(cls, term, kind, item) {
+    const info = App.gradingInfo(item.grading_type);
+    const type = String(item.grading_type || '20');
+    const m = recordMeta(kind);
+    const students = classStudents(cls);
+    if (!students.length) { UI.toast('این کلاس دانش‌آموزی ندارد.', 'warning'); return; }
+    const groups = App.db.all('SELECT * FROM fixed_groups WHERE class_id = ? ORDER BY name', [cls.id]);
+    const existing = {};
+    App.db.all(`SELECT * FROM ${m.table} WHERE ${m.col} = ?`, [item.id]).forEach((r) => { existing[r.student_id] = r; });
+    const scoreField = info.qualitative
+      ? `<select class="select" id="bgScore">${App.QUAL_OPTIONS[type].map((op) => `<option value="${op.value}">${U.esc(op.label)}</option>`).join('')}</select>`
+      : `<input class="input" id="bgScore" type="number" inputmode="decimal" min="0" max="${info.max}" step="0.25" value="${info.max}">`;
+
+    UI.modal({
+      title: 'ثبت گروهی نمره',
+      subtitle: `${item.title} · ${cls.name}`,
+      icon: 'users',
+      body: `<div class="field mb-2"><label for="bgScope">دامنهٔ ثبت</label>
+          <select class="select" id="bgScope">
+            <option value="all">همهٔ دانش‌آموزان</option>
+            <option value="present">فقط حاضرین (بدون غایب)</option>
+            ${groups.map((g) => `<option value="g${g.id}">${U.esc(g.name)}</option>`).join('')}
+          </select></div>
+        <div class="field mb-2"><label for="bgScore">نمرهٔ ${U.esc(info.title)}</label>${scoreField}
+          <div class="hint">برای همهٔ افراد انتخاب‌شده این نمره ثبت می‌شود. یادداشت‌های قبلی حفظ می‌شوند.</div></div>
+        <label class="switch" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface-2);border-radius:10px">
+          <input type="checkbox" id="bgOnlyBlank"><span class="track" style="width:34px;height:20px"></span>
+          <span style="font-size:12px">فقط دانش‌آموزانی که هنوز نمره ندارند</span>
+        </label>
+        <div class="info-box" style="margin-top:12px" id="bgCount">${icon('info')}<div>—</div></div>`,
+      footer: `<button class="btn" data-modal-close>انصراف</button><button class="btn btn-primary" id="bgApply">${icon('check')} ثبت نمرات</button>`,
+      onMount(body, close) {
+        function groupIds() {
+          const scope = body.querySelector('#bgScope').value;
+          if (!scope.startsWith('g')) return null;
+          const g = groups.find((x) => 'g' + x.id === scope);
+          if (!g) return null;
+          return [g.leader_id, ...String(g.member_ids || '').split(',')].filter(Boolean).map(Number);
+        }
+        function targets() {
+          const ids = groupIds();
+          const scope = body.querySelector('#bgScope').value;
+          const onlyBlank = body.querySelector('#bgOnlyBlank').checked;
+          return students.filter((st) => {
+            if (ids && !ids.includes(st.id)) return false;
+            const rec = existing[st.id];
+            if (scope === 'present' && rec && rec.is_absent) return false;
+            if (onlyBlank && rec) return false;
+            return true;
+          });
+        }
+        function refresh() {
+          const n = targets().length;
+          const box = body.querySelector('#bgCount');
+          box.innerHTML = `${icon('info')}<div>${n ? `${U.toFa(n)} دانش‌آموز نمره دریافت می‌کنند.` : 'هیچ دانش‌آموزی با این شرایط پیدا نشد.'}</div>`;
+        }
+        body.querySelector('#bgScope').addEventListener('change', refresh);
+        body.querySelector('#bgOnlyBlank').addEventListener('change', refresh);
+        refresh();
+        body.querySelector('#bgApply').addEventListener('click', () => {
+          const list = targets();
+          if (!list.length) { UI.toast('هیچ دانش‌آموزی برای ثبت پیدا نشد.', 'warning'); return; }
+          const raw = info.qualitative ? Number(body.querySelector('#bgScore').value) : Math.min(info.max, Math.max(0, U.num(body.querySelector('#bgScore').value, 0)));
+          const norm = U.normalizeScore(raw, type);
+          App.db.tx(() => {
+            list.forEach((st) => saveRecordValue(kind, item.id, st.id, raw, norm, false, (existing[st.id] || {}).note || ''));
+          });
+          close();
+          UI.toast(`نمره برای ${U.toFa(list.length)} دانش‌آموز ثبت شد.`, 'success');
+          App.rerender();
+        });
+      },
+    });
+  }
+
+  function curveModal(cls, term, kind, item) {
+    const info = App.gradingInfo(item.grading_type);
+    if (info.qualitative) { UI.toast('تصحیح منحنی فقط برای نمرات عددی است.', 'warning'); return; }
+    const type = String(item.grading_type || '20');
+    const m = recordMeta(kind);
+    const rows = App.db.all(`SELECT * FROM ${m.table} WHERE ${m.col} = ? AND is_absent = 0`, [item.id]);
+    if (!rows.length) { UI.toast('برای این مورد نمرهٔ ثبت‌شده‌ای وجود ندارد.', 'warning'); return; }
+    const avg = rows.reduce((s, r) => s + Number(r.normalized || 0), 0) / rows.length;
+
+    UI.modal({
+      title: 'تصحیح منحنی نمرات',
+      subtitle: `${item.title} · ${U.toFa(rows.length)} نمره`,
+      icon: 'trending-up',
+      body: `<div class="row between mb-2"><span class="text-sm">میانگین فعلی: <b>${U.fmtScore(avg)}</b> از ۲۰</span><span class="chip">${U.toFa(rows.length)} نمره</span></div>
+        <div class="qg-presets" style="justify-content:flex-start;margin-bottom:12px">
+          ${[0.5, 1, 1.5, 2].map((d) => `<button type="button" data-delta="${d}">+${U.toFa(d)}</button>`).join('')}
+          <button type="button" data-delta="-0.5" style="color:var(--danger-ink)">−${U.toFa(0.5)}</button>
+        </div>
+        <div class="field mb-2"><label for="curveDelta">مقدار تغییر نمره (مثبت یا منفی)</label>
+          <input class="input" id="curveDelta" type="number" step="0.25" value="1"></div>
+        <label class="switch" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface-2);border-radius:10px">
+          <input type="checkbox" id="curveClamp" checked><span class="track" style="width:34px;height:20px"></span>
+          <span style="font-size:12px">حفظ سقف نمره (حداکثر ۲۰)</span>
+        </label>
+        <div class="sms-preview" id="curvePreview" style="margin-top:12px"></div>`,
+      footer: `<button class="btn" data-modal-close>انصراف</button><button class="btn btn-primary" id="curveApply">${icon('check')} اعمال منحنی</button>`,
+      onMount(body, close) {
+        const input = body.querySelector('#curveDelta');
+        const clampEl = body.querySelector('#curveClamp');
+        const preview = body.querySelector('#curvePreview');
+        function calc() {
+          const delta = U.num(input.value, 0);
+          const clamp = clampEl.checked;
+          let min = 20, max = 0, sum = 0, capped = 0, changed = 0;
+          rows.forEach((r) => {
+            const before = Number(r.normalized || 0);
+            let after = before + delta;
+            if (clamp) after = U.clamp(after, 0, 20); else after = Math.max(0, after);
+            if (clamp && after !== before + delta) capped++;
+            if (after !== before) changed++;
+            min = Math.min(min, after); max = Math.max(max, after); sum += after;
+          });
+          const afterAvg = sum / rows.length;
+          preview.innerHTML = `${icon('info')} پس از اعمال: میانگین <b>${U.fmtScore(afterAvg)}</b> · کمینه ${U.fmtScore(min)} · بیشینه ${U.fmtScore(max)}<br>
+            ${changed ? `${U.toFa(changed)} نمره تغییر می‌کند${capped ? ` · ${U.toFa(capped)} نمره به سقف ۲۰ محدود می‌شود` : ''}.` : 'با این مقدار، نمره‌ای تغییر نمی‌کند.'}
+            ${max > 20 ? '<br><span style="color:var(--danger-ink)">هشدار: برخی نمرات از ۲۰ بیشتر می‌شوند.</span>' : ''}`;
+        }
+        input.addEventListener('input', calc);
+        clampEl.addEventListener('change', calc);
+        body.querySelectorAll('[data-delta]').forEach((btn) => btn.addEventListener('click', () => {
+          input.value = btn.getAttribute('data-delta');
+          calc();
+        }));
+        calc();
+        body.querySelector('#curveApply').addEventListener('click', () => {
+          const delta = U.num(input.value, 0);
+          const clamp = clampEl.checked;
+          if (!delta) { UI.toast('مقدار تغییر را وارد کنید.', 'warning'); return; }
+          let changed = 0;
+          App.db.tx(() => {
+            rows.forEach((r) => {
+              const before = Number(r.normalized || 0);
+              let norm = before + delta;
+              if (clamp) norm = U.clamp(norm, 0, 20); else norm = Math.max(0, norm);
+              if (norm === before) return;
+              App.db.run(`UPDATE ${m.table} SET score = ?, normalized = ? WHERE id = ?`, [rawFromNormalized(norm, type), norm, r.id]);
+              changed++;
+            });
+          });
+          close();
+          UI.toast(changed ? `${U.toFa(changed)} نمره اصلاح شد.` : 'نمره‌ای تغییر نکرد.', changed ? 'success' : 'info');
+          App.rerender();
+        });
+      },
+    });
+  }
+
+  /* ------------------------------ exports ------------------------------- */
+  function exportRecordsXlsx(cls, term, kind) {
+    const isExam = kind === 'exam';
+    const list = isExam ? exams(cls.id, term) : activities(cls.id, term);
+    if (!list.length) { UI.toast('داده‌ای برای خروجی وجود ندارد.', 'warning'); return; }
+    const students = classStudents(cls);
+    const m = recordMeta(kind);
+    const records = {};
+    App.db.all(`SELECT r.* FROM ${m.table} r JOIN ${isExam ? 'exams' : 'activities'} x ON x.id = r.${m.col}
+      WHERE x.class_id = ? AND x.term = ?`, [cls.id, term]).forEach((r) => { records[r[isExam ? 'exam_id' : 'activity_id'] + ':' + r.student_id] = r; });
+    const rows = [
+      [`${cls.name} — ${isExam ? 'نمرات آزمون‌ها' : 'نمرات فعالیت‌ها'} · نوبت ${term === 2 ? 'دوم' : 'اول'} · ${cls.academic_year || ''}`],
+      ['نام', 'نام خانوادگی', ...list.map((x) => x.title)],
+      ['', '', ...list.map((x) => x.date || '')],
+    ];
+    students.forEach((st) => {
+      const row = [st.first_name, st.last_name];
+      list.forEach((it) => {
+        const rec = records[it.id + ':' + st.id];
+        row.push(rec ? (rec.is_absent ? 'غایب' : U.round(rec.score, 2)) : '');
+      });
+      rows.push(row);
+    });
+    U.downloadXlsx([{ name: isExam ? 'آزمون‌ها' : 'فعالیت‌ها', rows, widths: [16, 20, ...list.map(() => 16)] }],
+      `${isExam ? 'exams' : 'activities'}-${cls.name}-${U.todayJalali().replace(/\//g, '-')}.xlsx`);
+    UI.toast('فایل اکسل آماده شد.', 'success');
+  }
+
+  function exportAttendanceXlsx(cls, term) {
+    const list = sessions(cls.id, term).slice().sort((a, b) => Number(a.session_number) - Number(b.session_number));
+    if (!list.length) { UI.toast('جلسه‌ای برای خروجی وجود ندارد.', 'warning'); return; }
+    const students = classStudents(cls);
+    const records = {};
+    App.db.all(`SELECT r.* FROM attendance_records r JOIN attendance_sessions s ON s.id = r.session_id
+      WHERE s.class_id = ? AND s.term = ?`, [cls.id, term]).forEach((r) => { records[r.session_id + ':' + r.student_id] = r.status; });
+    const statusName = ['حاضر', 'غایب', 'تأخیر'];
+    const rows = [
+      [`${cls.name} — حضور و غیاب · نوبت ${term === 2 ? 'دوم' : 'اول'}`],
+      ['نام', 'نام خانوادگی', ...list.map((s) => `جلسهٔ ${s.session_number} — ${s.date || ''}`), 'غیبت', 'تأخیر'],
+    ];
+    students.forEach((st) => {
+      const row = [st.first_name, st.last_name];
+      let absent = 0, tardy = 0;
+      list.forEach((s) => {
+        const v = records[s.id + ':' + st.id];
+        row.push(v == null ? '-' : statusName[v] || '-');
+        if (v === 1) absent++;
+        if (v === 2) tardy++;
+      });
+      row.push(absent, tardy);
+      rows.push(row);
+    });
+    U.downloadXlsx([{ name: 'حضور و غیاب', rows, widths: [16, 20, ...list.map(() => 18), 9, 9] }],
+      `attendance-${cls.name}-${U.todayJalali().replace(/\//g, '-')}.xlsx`);
+    UI.toast('فایل اکسل آماده شد.', 'success');
+  }
+
+  function exportDisciplineXlsx(cls, term, students) {
+    const list = discipline(cls.id, term);
+    if (!list.length) { UI.toast('مورد انضباطی برای خروجی وجود ندارد.', 'warning'); return; }
+    const sums = {};
+    list.forEach((d) => {
+      if (!sums[d.student_id]) sums[d.student_id] = { pos: 0, neg: 0 };
+      if (d.is_positive) sums[d.student_id].pos += Number(d.points);
+      else sums[d.student_id].neg += Number(d.points);
+    });
+    const summary = [['نام', 'نام خانوادگی', 'امتیاز مثبت', 'امتیاز منفی', 'امتیاز خالص']];
+    students.forEach((st) => {
+      const s = sums[st.id] || { pos: 0, neg: 0 };
+      summary.push([st.first_name, st.last_name, s.pos, s.neg, s.pos - s.neg]);
+    });
+    const detail = [['نام', 'نام خانوادگی', 'نوع', 'امتیاز', 'تاریخ', 'دلیل']];
+    list.slice().sort((a, b) => Number(b.created_at) - Number(a.created_at)).forEach((d) => {
+      detail.push([d.first_name, d.last_name, d.is_positive ? 'تشویق' : 'تذکر', d.is_positive ? d.points : -d.points, d.date || '', d.reason || '']);
+    });
+    U.downloadXlsx([
+      { name: 'خلاصهٔ انضباط', rows: summary, widths: [16, 20, 13, 13, 13] },
+      { name: 'ریز موارد', rows: detail, widths: [16, 20, 12, 10, 14, 40] },
+    ], `discipline-${cls.name}-${U.todayJalali().replace(/\//g, '-')}.xlsx`);
+    UI.toast('فایل اکسل آماده شد.', 'success');
+  }
+
+  /* -------------------------------- SMS --------------------------------- */
+  function smsComposer(opts) {
+    const recipients = (opts.recipients || []).slice();
+    if (!recipients.length) { UI.toast('گیرنده‌ای برای پیامک پیدا نشد.', 'warning'); return; }
+    const template = opts.template || '';
+    UI.modal({
+      title: opts.title || 'ارسال پیامک',
+      subtitle: opts.subtitle || `${U.toFa(recipients.length)} گیرنده`,
+      icon: 'message',
+      size: 'lg',
+      body: `<div class="field mb-1"><label for="smsTemplate">متن پیامک</label>
+          <textarea class="textarea" id="smsTemplate" rows="4" style="min-height:110px">${U.esc(template)}</textarea>
+          <div class="hint">جای‌نگهدارها: {نام}، {نام پدر}، {کلاس}، {مدرسه}، {نمره}، {عنوان}، {تاریخ}، {جلسه}، {وضعیت}. برای هر دانش‌آموز به‌صورت خودکار پر می‌شوند.</div></div>
+        <div class="sms-preview mb-2" id="smsPreview"></div>
+        <div class="row between mb-1"><span class="text-xs muted" id="smsCount">${U.toFa(recipients.length)} گیرنده</span>
+          <button class="btn btn-sm btn-ghost" id="smsCopyAll">${icon('copy')} کپی همه</button></div>
+        <div class="sms-recipients" id="smsList"></div>
+        <div class="info-box" style="margin-top:12px">${icon('info')}<div>مرورگر به‌صورت خودکار پیامک نمی‌فرستد؛ با زدن «ارسال» برنامهٔ پیامک دستگاه باز می‌شود و متن هم در کلیپ‌بورد کپی می‌شود. در رایانه می‌توانید متن را در پیام‌رسان دلخواه بچسبانید.</div></div>`,
+      footer: `<button class="btn" data-modal-close>بستن</button>`,
+      onMount(body) {
+        const ta = body.querySelector('#smsTemplate');
+        const listEl = body.querySelector('#smsList');
+        const preview = body.querySelector('#smsPreview');
+        function textFor(r) { return U.fillTemplate(ta.value, r.vars || {}); }
+        function renderList() {
+          listEl.innerHTML = recipients.map((r, i) => {
+            const phone = U.cleanPhone(r.phone);
+            return `<div class="sms-row">
+              <span class="text-xs faint" style="width:22px">${U.toFa(i + 1)}</span>
+              <div class="sms-main"><strong>${U.esc(r.name)}</strong>
+                <span class="${phone ? '' : 'warn'}">${phone ? U.esc(phone) : 'شمارهٔ تماس ثبت نشده'}</span></div>
+              <button class="btn btn-sm btn-soft sms-send" data-sms-send="${i}" ${phone ? '' : 'disabled'}>${icon('send')} ارسال</button>
+            </div>`;
+          }).join('');
+        }
+        function refresh() {
+          preview.textContent = textFor(recipients[0]);
+          renderList();
+        }
+        ta.addEventListener('input', refresh);
+        body.querySelector('#smsCopyAll').addEventListener('click', () => {
+          const all = recipients.map((r) => `${r.name} — ${U.cleanPhone(r.phone) || 'بدون شماره'}\n${textFor(r)}`).join('\n\n');
+          U.copyText(all);
+          UI.toast('متن همهٔ پیام‌ها کپی شد.', 'success');
+        });
+        listEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-sms-send]');
+          if (!btn) return;
+          const r = recipients[Number(btn.getAttribute('data-sms-send'))];
+          if (!r) return;
+          const text = textFor(r);
+          const href = U.smsHref(r.phone, text);
+          if (!href) { UI.toast('شمارهٔ تماس این دانش‌آموز ثبت نشده است.', 'warning'); return; }
+          U.copyText(text);
+          const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+          if (mobile) {
+            location.href = href;
+            UI.toast('متن کپی شد؛ برنامهٔ پیامک باز می‌شود.', 'info');
+          } else {
+            UI.toast('متن پیامک کپی شد؛ در برنامهٔ پیام‌رسان خود بچسبانید.', 'success');
+          }
+        });
+        refresh();
+      },
+    });
+  }
+
+  function smsParent(st, cls) {
+    if (!U.cleanPhone(st.phone)) {
+      UI.toast('برای این دانش‌آموز شمارهٔ تماس ثبت نشده است.', 'warning');
+      return;
+    }
+    const full = st.first_name + ' ' + st.last_name;
+    smsComposer({
+      title: 'پیامک به اولیا',
+      subtitle: `${full} · ${cls.name}`,
+      template: 'سلام، جناب آقای {نام پدر}؛ دربارهٔ {نام} در کلاس {کلاس} پیام می‌دهم. لطفاً در فرصت مناسب پاسخ دهید. — {مدرسه}',
+      recipients: [{
+        name: full,
+        phone: st.phone,
+        vars: {
+          'نام': full, 'نام پدر': st.father_name || 'والد محترم', 'کلاس': cls.name,
+          'مدرسه': cls.school_name, 'نوبت': App.state.term === 2 ? 'دوم' : 'اول',
+        },
+      }],
+    });
+  }
+
+  function smsAbsentees(cls, term) {
+    const list = sessions(cls.id, term);
+    if (!list.length) { UI.toast('جلسهٔ حضور و غیابی برای پیامک وجود ندارد.', 'warning'); return; }
+    const ordered = list.slice().sort((a, b) => Number(b.session_number) - Number(a.session_number));
+    UI.modal({
+      title: 'پیامک غایبین',
+      subtitle: cls.name,
+      icon: 'message',
+      body: `<div class="field"><label for="smsSession">جلسه</label>
+          <select class="select" id="smsSession">${ordered.map((s) => `<option value="${s.id}">جلسهٔ ${U.toFa(s.session_number)} — ${U.esc(s.date || '')} · ${U.toFa((Number(s.absent_count) || 0) + (Number(s.tardy_count) || 0))} مورد</option>`).join('')}</select>
+          <div class="hint">دانش‌آموزان غایب و تأخیری این جلسه به‌عنوان گیرنده انتخاب می‌شوند.</div></div>`,
+      footer: `<button class="btn" data-modal-close>انصراف</button><button class="btn btn-primary" id="smsSessionGo">${icon('message')} ادامه</button>`,
+      onMount(body, close) {
+        body.querySelector('#smsSessionGo').addEventListener('click', () => {
+          const sid = Number(body.querySelector('#smsSession').value);
+          const session = list.find((s) => Number(s.id) === sid);
+          if (!session) return;
+          const rows = App.db.all(`SELECT st.first_name, st.last_name, st.phone, st.father_name, ar.status
+            FROM attendance_records ar JOIN students st ON st.id = ar.student_id
+            WHERE ar.session_id = ? AND ar.status IN (1,2) ORDER BY st.last_name, st.first_name`, [sid]);
+          if (!rows.length) { UI.toast('در این جلسه غایب یا تأخیری ثبت نشده است.', 'info'); return; }
+          close();
+          smsComposer({
+            title: 'پیامک به اولیای غایبین',
+            subtitle: `جلسهٔ ${U.toFa(session.session_number)} · ${U.esc(session.date || '')}`,
+            template: 'سلام، {نام} در جلسهٔ {جلسه} تاریخ {تاریخ} {وضعیت} بود. لطفاً علت را به معلم اطلاع دهید. — {کلاس}',
+            recipients: rows.map((r) => ({
+              name: r.first_name + ' ' + r.last_name,
+              phone: r.phone,
+              vars: {
+                'نام': r.first_name + ' ' + r.last_name, 'نام پدر': r.father_name || 'والد محترم',
+                'کلاس': cls.name, 'مدرسه': cls.school_name,
+                'جلسه': U.toFa(session.session_number), 'تاریخ': session.date || '',
+                'وضعیت': r.status === 1 ? 'غایب' : 'تأخیر',
+              },
+            })),
+          });
+        });
+      },
+    });
+  }
+
+  function smsResults(cls, term, kind, item) {
+    const m = recordMeta(kind);
+    const rows = App.db.all(`SELECT st.first_name, st.last_name, st.phone, st.father_name, r.score, r.normalized, r.is_absent
+      FROM ${m.table} r JOIN students st ON st.id = r.student_id
+      WHERE r.${m.col} = ? ORDER BY st.last_name, st.first_name`, [item.id]);
+    if (!rows.length) { UI.toast('برای این مورد نمره‌ای ثبت نشده است.', 'warning'); return; }
+    smsComposer({
+      title: 'پیامک نتایج',
+      subtitle: `${m.label} ${item.title} · ${U.toFa(rows.length)} دانش‌آموز`,
+      template: 'نمرهٔ {عنوان} ({تاریخ}): {نمره} از ۲۰. — {کلاس}',
+      recipients: rows.map((r) => ({
+        name: r.first_name + ' ' + r.last_name,
+        phone: r.phone,
+        vars: {
+          'نام': r.first_name + ' ' + r.last_name, 'نام پدر': r.father_name || 'والد محترم',
+          'کلاس': cls.name, 'مدرسه': cls.school_name, 'عنوان': item.title,
+          'تاریخ': item.date || '', 'نمره': r.is_absent ? 'غایب' : U.fmtScore(r.normalized),
+        },
+      })),
     });
   }
 

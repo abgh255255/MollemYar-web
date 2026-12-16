@@ -624,7 +624,7 @@
           <svg viewBox="0 0 24 24" style="width:38px;height:38px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/></svg>
         </div>
         <h2 style="font-size:20px;font-weight:800">معلم‌یار</h2>
-        <p class="text-sm muted" style="margin-top:6px;line-height:2">دستیار آفلاین مدیریت کلاس درس — نسخهٔ وب ۱.۰٫۰<br>ساخته‌شده با HTML، CSS و JavaScript و پایگاه دادهٔ SQLite در مرورگر</p>
+        <p class="text-sm muted" style="margin-top:6px;line-height:2">دستیار آفلاین مدیریت کلاس درس — نسخهٔ وب ۱٫۱٫۰<br>ساخته‌شده با HTML، CSS و JavaScript و پایگاه دادهٔ SQLite در مرورگر</p>
         <div class="row center wrap mt-2" style="justify-content:center">
           <span class="chip chip-primary">بدون نیاز به اینترنت</span>
           <span class="chip chip-success">SQLite واقعی</span>
@@ -645,17 +645,29 @@
             ['notebook', 'یادداشت و طرح درس'],
             ['layers', 'گروه‌بندی ثابت و تصادفی'],
             ['zap', 'جعبه‌ابزار معلم'],
+            ['grid', 'ورود و خروجی Excel'],
+            ['message', 'پیامک آماده به اولیا'],
           ].map(([ic, t]) => `<div class="list-row" style="padding:8px 2px"><span class="row-icon info" style="width:30px;height:30px">${icon(ic)}</span><span class="row-main"><span class="row-title" style="font-size:11.5px">${U.esc(t)}</span></span></div>`).join('')}
         </div>`)}
       ${panel('اطلاعات نسخه', 'info', `
         <div class="kv" style="grid-template-columns:1fr">
-          <div class="kv-item"><span>نسخهٔ برنامه</span><strong>۱٫۰٫۰</strong></div>
+          <div class="kv-item"><span>نسخهٔ برنامه</span><strong>۱٫۱٫۰</strong></div>
           <div class="kv-item"><span>نسخهٔ ساختار داده</span><strong>${U.toFa(App.db.SCHEMA_VERSION || 1)}</strong></div>
           <div class="kv-item"><span>موتور پایگاه داده</span><strong>SQLite (sql.js)</strong></div>
           <div class="kv-item"><span>نوع ذخیره‌سازی</span><strong>IndexedDB + فایل SQLite</strong></div>
           <div class="kv-item"><span>قلم</span><strong>وزیر</strong></div>
         </div>
         <div class="info-box mt-2">${icon('heart')}<div>اگر این برنامه به کارتان آمد، از داده‌هایتان پشتیبان بگیرید و آن را با همکاران به اشتراک بگذارید.</div></div>`)}
+    </div>
+    <div class="panel mt-2">
+      <div class="panel-head"><h2>${icon('alert')} محدودیت‌های نسخهٔ وب</h2></div>
+      <div class="panel-body">
+        <div class="text-sm" style="line-height:2.1">
+          پیامک به‌صورت خودکار ارسال نمی‌شود؛ متن آماده و کپی می‌شود و با پیوند <span dir="ltr">sms:</span> برنامهٔ پیامک دستگاه باز می‌شود.
+          مرورگر در پس‌زمینه اجرا نمی‌شود و به‌روزرسانی خودکار فروشگاه اندروید یا نوشتن در مسیر دلخواه هم در وب ممکن نیست.
+          برای نگهداری بلندمدت داده‌ها، از بخش «داده و پشتیبان» فایل <span dir="ltr">.sqlite</span> بگیرید.
+        </div>
+      </div>
     </div>`;
   }
 })();
